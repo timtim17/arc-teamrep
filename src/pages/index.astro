@@ -1,0 +1,168 @@
+---
+import Layout from '../layouts/Layout.astro';
+import TeamList from '../components/TeamList.island';
+import SelfRemovePOC from '../components/SelfRemovePOC.island';
+import { getDiscordClient } from '../lib/discord';
+import { isPOC, isTeamRep } from '../lib/roles';
+import { getDataStore } from '../lib/store';
+import type { Team } from '../lib/types';
+
+const session = Astro.locals.session;
+const authError = Astro.url.searchParams.get('authError');
+
+let userIsPOC = false;
+let userIsTeamRep = false;
+let repTeams: Team[] = [];
+if (session) {
+  const member = await getDiscordClient().getMemberById(session.userId);
+  const roles = member?.roles ?? session.roles;
+  userIsPOC = isPOC(roles);
+  userIsTeamRep = isTeamRep(roles);
+  if (userIsTeamRep) {
+    repTeams = await getDataStore().listTeamsByRep(session.userId);
+  }
+}
+---
+
+<Layout title="ARC Discord Team Manager">
+  <div class="page-container">
+    <h1 style="margin-top: 0; color: var(--arc-blue);">ARC Discord Team Manager</h1>
+    <p class="arc-muted">Manage Team Rep and Point of Contact roles for ARC Robotics Discord.</p>
+
+    {authError && (
+      <p class="arc-alert arc-alert-error">Authentication error: {authError}</p>
+    )}
+
+    {!session ? (
+      <div class="arc-card">
+        <h2>Welcome</h2>
+        <p>Sign in with Discord to manage your team's leadership roles.</p>
+        <div style="margin-top: 1.25rem;">
+          <a href="/api/auth/discord" class="arc-btn arc-btn-primary">Login with Discord</a>
+        </div>
+      </div>
+    ) : (
+      <>
+        <div class="arc-card">
+          <h2>Signed in as {session.username}</h2>
+          <div class="arc-badges">
+            {session.isOperator && <span class="arc-badge arc-badge-operator">Operator</span>}
+            {session.isServerDev && <span class="arc-badge arc-badge-server-dev">Server Dev</span>}
+            {userIsTeamRep && <span class="arc-badge arc-badge-rep">Team Rep</span>}
+            {userIsPOC && <span class="arc-badge arc-badge-poc">Point of Contact</span>}
+          </div>
+          {userIsPOC && (
+            <div style="margin-top: 1rem;">
+              <p class="arc-muted">You currently hold the Point of Contact role.</p>
+              <SelfRemovePOC client:load />
+            </div>
+          )}
+        </div>
+
+        {repTeams.length > 0 && (
+          <div class="arc-card">
+            <h2>Your {repTeams.length === 1 ? 'Team' : 'Teams'}</h2>
+            <p class="arc-muted">
+              Manage Points of Contact or transfer your Team Rep role.
+            </p>
+            <ul class="arc-list">
+              {repTeams.map((team) => (
+                <li class="arc-list-item">
+                  <div class="arc-list-info">
+                    <strong class="arc-team-name">{team.name}</strong>
+                    <div class="arc-meta arc-code-row">
+                      <span>
+                        Code: <code>{team.key}</code>
+                      </span>
+                      <button
+                        type="button"
+                        class="arc-copy-inline"
+                        data-copy-value={team.key}
+                        title="Copy team code"
+                        aria-label={`Copy code for ${team.name}`}
+                      >
+                        <svg
+                          width="15"
+                          height="15"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="arc-row-actions">
+                    <a href={`/teams/${team.key}/poc`} class="arc-btn arc-btn-primary">
+                      Manage POCs
+                    </a>
+                    <a href={`/teams/${team.key}/transfer`} class="arc-btn arc-btn-secondary">
+                      Transfer
+                    </a>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {(session.isOperator || session.isServerDev) && <TeamList client:load />}
+
+        <div class="arc-card">
+          <h2>Claim a Team</h2>
+          <p class="arc-muted">
+            Have a team code from an ARC Operator? Enter it below to claim the Team Rep role.
+          </p>
+          <form id="team-jump-form" class="arc-inline-form">
+            <input
+              type="text"
+              id="team-key-input"
+              class="arc-input"
+              placeholder="Team code"
+              required
+            />
+            <button type="submit" class="arc-btn arc-btn-primary">Continue</button>
+          </form>
+        </div>
+      </>
+    )}
+  </div>
+
+  <script>
+    const form = document.getElementById('team-jump-form');
+    const input = document.getElementById('team-key-input') as HTMLInputElement | null;
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = input?.value.trim() ?? '';
+      if (!raw) return;
+      const match = raw.match(/\/teams\/([^/?#]+)/);
+      const key = match ? match[1] : raw;
+      window.location.href = `/teams/${encodeURIComponent(key)}`;
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-value]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const value = btn.dataset.copyValue;
+        if (!value) return;
+        try {
+          await navigator.clipboard.writeText(value);
+          const originalTitle = btn.title;
+          btn.title = 'Copied!';
+          btn.style.color = 'var(--arc-blue)';
+          setTimeout(() => {
+            btn.title = originalTitle;
+            btn.style.color = '';
+          }, 1500);
+        } catch {
+          // Clipboard API unavailable
+        }
+      });
+    });
+  </script>
+</Layout>

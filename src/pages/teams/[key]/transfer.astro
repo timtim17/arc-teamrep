@@ -1,0 +1,51 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import AuthGuard from '../../../components/AuthGuard.astro';
+import TransferForm from '../../../components/TransferForm.island';
+import { getConfig } from '../../../lib/config';
+import { getDiscordClient } from '../../../lib/discord';
+import { isTeamRep } from '../../../lib/roles';
+import { getDataStore } from '../../../lib/store';
+
+const teamKey = Astro.params.key ?? '';
+const token = Astro.url.searchParams.get('token') ?? undefined;
+const session = Astro.locals.session;
+
+let canInitiate = false;
+let initialTransferUrl: string | undefined;
+let initialExpiresAt: number | undefined;
+
+if (session) {
+  const member = await getDiscordClient().getMemberById(session.userId);
+  canInitiate = isTeamRep(member?.roles ?? session.roles);
+
+  if (canInitiate && !token) {
+    const store = getDataStore();
+    const team = await store.getTeamByKey(teamKey);
+    if (team) {
+      const pending = await store.getPendingTransfer(team.id);
+      if (pending) {
+        const config = getConfig();
+        initialTransferUrl = `${config.appUrl}/transfer/${encodeURIComponent(pending.token)}`;
+        initialExpiresAt = pending.expiresAt;
+      }
+    }
+  }
+}
+---
+
+<Layout title="Transfer Team Rep - ARC Team Manager">
+  <div class="page-container">
+    <a href="/" class="back-link">&larr; Back to Dashboard</a>
+    <AuthGuard>
+      <TransferForm
+        teamKey={teamKey}
+        initialToken={token}
+        initialTransferUrl={initialTransferUrl}
+        initialExpiresAt={initialExpiresAt}
+        canInitiate={canInitiate}
+        client:load
+      />
+    </AuthGuard>
+  </div>
+</Layout>

@@ -1,0 +1,16 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import MockLogin from '../../components/MockLogin.island';
+import { getConfig } from '../../lib/config';
+
+if (getConfig().discordApiMode !== 'mock') {
+  return Astro.redirect('/api/auth/discord', 302);
+}
+---
+
+<Layout title="Mock Discord Login - ARC Team Manager">
+  <div class="page-container">
+    <a href="/" class="back-link">&larr; Back to Home</a>
+    <MockLogin client:load />
+  </div>
+</Layout>

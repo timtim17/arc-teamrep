@@ -1,0 +1,19 @@
+---
+const session = Astro.locals.session;
+---
+
+{session && (session.isOperator || session.isServerDev) ? (
+  <slot />
+) : (
+  <div class="arc-card">
+    <h2>Admin Access Required</h2>
+    <p class="arc-muted">
+      {session
+        ? 'Your Discord account does not have the Operator or Server Dev role.'
+        : 'Please sign in with an Operator or Server Dev Discord account to access this page.'}
+    </p>
+    {!session && (
+      <a href="/api/auth/discord" class="arc-btn arc-btn-primary">Login with Discord</a>
+    )}
+  </div>
+)}
