@@ -10,6 +10,8 @@ My observations on top of the below handoff notes.
 - Need to load initial state, which I am keeping manually in a Google Sheet for now (existing teams, their reps and POCs)
 - The ARC lightning bolt icon in the top left has rounded corners (circle?). It is cutting off the edges of the bolt, and should not be rounded.
 - Tested live discord auth and role add/remove, which seems to work correctly.
+- What is the staging stage for, exactly? Testing infra? We only really have the 1 set of discord creds and guild/role ids
+- Why is `stage` a string in CDK, surely it'd be a enum or type?
 
 
 # Agent Handoff — Next Steps

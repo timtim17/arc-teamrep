@@ -9,6 +9,7 @@ dist/
 cdk.out/
 
 # Environment variables
+.env
 .env.*
 !.env.example
 
