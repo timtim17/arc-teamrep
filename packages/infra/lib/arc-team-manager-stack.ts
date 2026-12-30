@@ -242,6 +242,10 @@ export class ArcTeamManagerStack extends cdk.Stack {
       {
         responseHeadersPolicyName: `${namePrefix}-security-headers`,
         securityHeadersBehavior: {
+          contentSecurityPolicy: {
+            contentSecurityPolicy: CONTENT_SECURITY_POLICY,
+            override: true,
+          },
           contentTypeOptions: { override: true },
           frameOptions: {
             frameOption: cloudfront.HeadersFrameOption.DENY,
@@ -262,15 +266,6 @@ export class ArcTeamManagerStack extends cdk.Stack {
             modeBlock: true,
             override: true,
           },
-        },
-        customHeadersBehavior: {
-          customHeaders: [
-            {
-              header: 'Content-Security-Policy',
-              value: CONTENT_SECURITY_POLICY,
-              override: true,
-            },
-          ],
         },
       },
     );
