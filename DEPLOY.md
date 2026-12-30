@@ -179,6 +179,6 @@ The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS 
 
 3. Add the role ARN as the GitHub repository secret `AWS_DEPLOY_ROLE_ARN` (Settings → Secrets and variables → Actions → New repository secret).
 
-4. Create the GitHub environment `production` (Settings → Environments → New environment) and add required reviewers. Optionally restrict deployment branches to `main`.
+4. Create the GitHub environment `production` (Settings → Environments → New environment), add required reviewers, and deselect **Allow administrators to bypass configured protection rules** (otherwise admins trigger deployments without waiting for approval). Optionally restrict deployment branches to `main`.
 
 Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. The workflow runs typecheck/tests/build/synth first, then assumes the role and runs `cdk deploy --require-approval never`; CDK approval is replaced by the GitHub environment approval gate.
