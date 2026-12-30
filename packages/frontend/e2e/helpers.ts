@@ -54,7 +54,10 @@ export function trackPageErrors(page: Page) {
   page.on('pageerror', (error) => consoleErrors.push(error.message));
   page.on('requestfailed', (request) => {
     if (!isLocalRequest(request.url())) return;
-    failedRequests.push(`${request.method()} ${request.url()} (${request.failure()?.errorText})`);
+    const errorText = request.failure()?.errorText ?? '';
+    // Navigation can cancel an in-flight fetch; that is not a real request failure.
+    if (errorText.includes('ERR_ABORTED')) return;
+    failedRequests.push(`${request.method()} ${request.url()} (${errorText})`);
   });
   page.on('response', (response) => {
     if (response.status() >= 400 && isLocalRequest(response.url())) {
