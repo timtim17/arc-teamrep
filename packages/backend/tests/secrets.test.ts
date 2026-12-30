@@ -75,6 +75,27 @@ describe('SSM runtime secrets', () => {
       /SSM_JWT_SECRET_PARAM/,
     );
   });
+
+  it('allows an optional SSM parameter to be absent without failing startup', async () => {
+    const env = testEnv();
+    const values = valuesForEnv(env);
+    const missingParamName = env.SSM_DISCORD_AUDIT_CHANNEL_ID_PARAM!;
+    const client: SsmClientLike = {
+      async send(command: GetParameterCommand) {
+        const name = command.input.Name!;
+        if (name === missingParamName) {
+          const err = new Error('Parameter not found') as Error & { name: string };
+          err.name = 'ParameterNotFound';
+          throw err;
+        }
+        return { Parameter: { Value: values[name] } };
+      },
+    };
+
+    await loadSecretsFromSsm({ client, env });
+    expect(env.DISCORD_AUDIT_CHANNEL_ID).toBeUndefined();
+    expect(env.DISCORD_BOT_TOKEN).toBe('value-for-DISCORD_BOT_TOKEN');
+  });
 });
 
 describe('URL-safe identifiers', () => {

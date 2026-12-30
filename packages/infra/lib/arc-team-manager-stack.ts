@@ -95,6 +95,8 @@ export interface ArcTeamManagerStackProps extends cdk.StackProps {
   publicAppUrl?: string;
   /** Built SPA directory; defaults to packages/frontend/dist. */
   frontendDistPath?: string;
+  /** Enable the weekly EventBridge role audit schedule. Off until data load and audit channel are ready. */
+  enableRoleAuditSchedule?: boolean;
 }
 
 export class ArcTeamManagerStack extends cdk.Stack {
@@ -247,11 +249,13 @@ export class ArcTeamManagerStack extends cdk.Stack {
     });
     this.apiFunctionUrl = apiFunctionUrl;
 
-    new events.Rule(this, 'RoleAuditSchedule', {
-      description: 'Weekly Discord role drift audit',
-      schedule: events.Schedule.rate(cdk.Duration.days(7)),
-      targets: [new targets.LambdaFunction(apiFunction)],
-    });
+    if (props.enableRoleAuditSchedule) {
+      new events.Rule(this, 'RoleAuditSchedule', {
+        description: 'Weekly Discord role drift audit',
+        schedule: events.Schedule.rate(cdk.Duration.days(7)),
+        targets: [new targets.LambdaFunction(apiFunction)],
+      });
+    }
 
     const frontendBucket = new s3.Bucket(this, 'FrontendBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,

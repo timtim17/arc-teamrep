@@ -3,6 +3,8 @@ import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 export interface SecretParameterMapping {
   envVar: string;
   parameterEnvVar: string;
+  /** Optional parameters may be absent from SSM without failing startup. */
+  optional?: boolean;
 }
 
 /**
@@ -25,6 +27,7 @@ export const SECRET_PARAMETER_MAPPINGS: readonly SecretParameterMapping[] = [
   {
     envVar: 'DISCORD_AUDIT_CHANNEL_ID',
     parameterEnvVar: 'SSM_DISCORD_AUDIT_CHANNEL_ID_PARAM',
+    optional: true,
   },
   { envVar: 'JWT_SECRET', parameterEnvVar: 'SSM_JWT_SECRET_PARAM' },
   { envVar: 'CSRF_SECRET', parameterEnvVar: 'SSM_CSRF_SECRET_PARAM' },
@@ -36,10 +39,16 @@ export interface SsmClientLike {
   send(command: GetParameterCommand): Promise<{ Parameter?: { Value?: string } }>;
 }
 
-let cachedValues: Promise<Record<string, string>> | null = null;
+let cachedValues: Promise<Record<string, string | undefined>> | null = null;
 
 export function resetSsmSecretsCache(): void {
   cachedValues = null;
+}
+
+function isParameterNotFound(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const record = err as { name?: unknown; Code?: unknown };
+  return record.name === 'ParameterNotFound' || record.Code === 'ParameterNotFound';
 }
 
 async function fetchParameter(client: SsmClientLike, name: string): Promise<string> {
@@ -63,7 +72,7 @@ export async function loadSecretsFromSsm(
   const isProd = env.NODE_ENV === 'production' || env.STAGE === 'prod';
 
   const missingParamEnvVars = SECRET_PARAMETER_MAPPINGS.filter(
-    (mapping) => !env[mapping.parameterEnvVar],
+    (mapping) => !mapping.optional && !env[mapping.parameterEnvVar],
   ).map((mapping) => mapping.parameterEnvVar);
 
   if (isProd && missingParamEnvVars.length > 0) {
@@ -82,6 +91,7 @@ export async function loadSecretsFromSsm(
   ).map((mapping) => ({
     envVar: mapping.envVar,
     parameterName: env[mapping.parameterEnvVar]!,
+    optional: mapping.optional === true,
   }));
   const publicAppUrlParamName = env[SSM_PUBLIC_APP_URL_PARAM_ENV];
 
@@ -93,17 +103,24 @@ export async function loadSecretsFromSsm(
     const client: SsmClientLike =
       options.client ?? new SSMClient({ region: env.AWS_REGION ?? 'us-east-2' });
 
-    const names = [
-      ...configuredEntries.map((entry) => entry.parameterName),
-      ...(publicAppUrlParamName ? [publicAppUrlParamName] : []),
-    ];
-
     cachedValues = (async () => {
-      const values = await Promise.all(names.map((name) => fetchParameter(client, name)));
-      const result: Record<string, string> = {};
-      names.forEach((name, index) => {
-        result[name] = values[index]!;
-      });
+      const result: Record<string, string | undefined> = {};
+      await Promise.all(
+        configuredEntries.map(async (entry) => {
+          try {
+            result[entry.parameterName] = await fetchParameter(client, entry.parameterName);
+          } catch (err) {
+            if (entry.optional && isParameterNotFound(err)) {
+              result[entry.parameterName] = undefined;
+              return;
+            }
+            throw err;
+          }
+        }),
+      );
+      if (publicAppUrlParamName) {
+        result[publicAppUrlParamName] = await fetchParameter(client, publicAppUrlParamName);
+      }
       return result;
     })().catch((err) => {
       cachedValues = null;
@@ -113,7 +130,10 @@ export async function loadSecretsFromSsm(
 
   const values = await cachedValues;
   for (const entry of configuredEntries) {
-    env[entry.envVar] = values[entry.parameterName]!;
+    const value = values[entry.parameterName];
+    if (value !== undefined) {
+      env[entry.envVar] = value;
+    }
   }
 
   if (publicAppUrlParamName) {

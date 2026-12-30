@@ -29,7 +29,7 @@ Create these parameters in `us-east-2` as `SecureString` values using the AWS-ma
 | `/arc-team-manager/prod/discord/server-dev-role-id` | Server Dev role ID                               |
 | `/arc-team-manager/prod/discord/team-rep-role-id`   | Team Rep role ID                                 |
 | `/arc-team-manager/prod/discord/poc-role-id`        | POC role ID                                      |
-| `/arc-team-manager/prod/discord/audit-channel-id`   | Discord channel ID for weekly role drift reports |
+| `/arc-team-manager/prod/discord/audit-channel-id`   | Optional until weekly audit is enabled: channel ID |
 | `/arc-team-manager/prod/jwt-secret`                 | Random secret, at least 32 characters            |
 | `/arc-team-manager/prod/csrf-secret`                | Random secret, at least 32 characters            |
 
@@ -54,8 +54,9 @@ CDK defaults (`packages/infra/cdk.json` and `bin/app.ts`):
 - `projectName`: `arc-team-manager`
 - `customDomain`: `teamrep.arc-r.org`
 - `certificateArn`: existing ACM certificate ARN in `us-east-1`
+- `enableRoleAuditSchedule`: `false` (enable only after data load and audit channel setup)
 
-These can be overridden with context (`-c customDomain=... -c certificateArn=...`) or environment variables `ARC_STAGE`, `ARC_PROJECT_NAME`, `ARC_CUSTOM_DOMAIN`, `ARC_CERTIFICATE_ARN`, and `ARC_PUBLIC_APP_URL`. `customDomain` and `certificateArn` must be provided together; the ACM certificate must be in `us-east-1`.
+These can be overridden with context (`-c customDomain=... -c certificateArn=... -c enableRoleAuditSchedule=true`) or environment variables `ARC_STAGE`, `ARC_PROJECT_NAME`, `ARC_CUSTOM_DOMAIN`, `ARC_CERTIFICATE_ARN`, `ARC_PUBLIC_APP_URL`, and `ARC_ENABLE_ROLE_AUDIT`. `customDomain` and `certificateArn` must be provided together; the ACM certificate must be in `us-east-1`.
 
 Build the SPA before deploying (the stack uploads `packages/frontend/dist` with `BucketDeployment` and invalidates CloudFront):
 
@@ -161,7 +162,7 @@ bun run packages/backend/scripts/audit-roles.ts
 bun run packages/backend/scripts/audit-roles.ts --fix
 ```
 
-In production, an EventBridge rule runs the same audit weekly on the existing Lambda and posts a summary to the Discord channel configured by `/arc-team-manager/prod/discord/audit-channel-id` when drift is found.
+The weekly EventBridge audit is **off by default** so it is not enabled before the initial data load and audit channel exist. Once you have loaded data and created `/arc-team-manager/prod/discord/audit-channel-id`, enable it with `-c enableRoleAuditSchedule=true` or `ARC_ENABLE_ROLE_AUDIT=true`; the existing Lambda then runs the audit weekly and posts a summary to that Discord channel when drift is found. The audit channel SSM parameter is optional at runtime, so the API continues to start if it is absent.
 
 ## 6. GitHub Actions Continuous Deployment
 

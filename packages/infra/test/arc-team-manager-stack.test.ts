@@ -14,6 +14,7 @@ interface StackOverrides {
   customDomain?: string;
   certificateArn?: string;
   publicAppUrl?: string;
+  enableRoleAuditSchedule?: boolean;
 }
 
 function synthTemplate(overrides: StackOverrides = {}): Template {
@@ -263,8 +264,11 @@ describe('ArcTeamManagerStack', () => {
     }
   });
 
-  it('schedules the weekly role drift audit on the existing Lambda', () => {
-    template.hasResourceProperties('AWS::Events::Rule', {
+  it('keeps the weekly role audit schedule off by default and enables it explicitly', () => {
+    expect(Object.keys(template.findResources('AWS::Events::Rule'))).toHaveLength(0);
+
+    const auditTemplate = synthTemplate({ enableRoleAuditSchedule: true });
+    auditTemplate.hasResourceProperties('AWS::Events::Rule', {
       ScheduleExpression: 'rate(7 days)',
       State: 'ENABLED',
       Targets: Match.arrayWith([

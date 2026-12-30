@@ -15,6 +15,9 @@ const projectName = contextOrEnv('projectName', 'ARC_PROJECT_NAME') ?? 'arc-team
 const customDomain = contextOrEnv('customDomain', 'ARC_CUSTOM_DOMAIN');
 const certificateArn = contextOrEnv('certificateArn', 'ARC_CERTIFICATE_ARN');
 const publicAppUrl = contextOrEnv('publicAppUrl', 'ARC_PUBLIC_APP_URL');
+const enableRoleAuditSchedule = ['true', '1', 'yes'].includes(
+  (contextOrEnv('enableRoleAuditSchedule', 'ARC_ENABLE_ROLE_AUDIT') ?? '').toLowerCase(),
+);
 
 new ArcTeamManagerStack(app, `ArcTeamManager-${stage}`, {
   env: {
@@ -27,4 +30,5 @@ new ArcTeamManagerStack(app, `ArcTeamManager-${stage}`, {
   customDomain,
   certificateArn,
   publicAppUrl,
+  enableRoleAuditSchedule,
 });
