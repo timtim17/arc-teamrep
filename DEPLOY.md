@@ -124,7 +124,7 @@ Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainNa
 
 ## 5. GitHub Actions Continuous Deployment
 
-`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs on pushes to `main` (and manually) and deploys to production automatically through the GitHub `production` environment.
+`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs only after `CI` succeeds on `main`, downloads the built frontend artifact from that run, and deploys to production automatically through the GitHub `production` environment. To trigger a manual deploy, run the `CI` workflow on `main`.
 
 The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS access keys are stored in GitHub. This is a one-time AWS setup per account.
 
@@ -181,4 +181,4 @@ The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS 
 
 4. Create the GitHub environment `production` (Settings → Environments → New environment). Optionally restrict deployment branches to `main`.
 
-Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. The workflow runs typecheck/tests/build/synth first, then assumes the role and runs `cdk deploy --require-approval never` on every push to `main`.
+Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. After `CI` succeeds on `main`, the deploy workflow assumes the role and runs `cdk deploy --require-approval never`.

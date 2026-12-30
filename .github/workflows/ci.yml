@@ -37,6 +37,13 @@ jobs:
       - name: Build frontend
         run: bun run build
 
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: packages/frontend/dist
+          retention-days: 1
+
       - name: Synthesize CDK stack
         run: bun run synth
 
