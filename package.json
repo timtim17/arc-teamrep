@@ -15,8 +15,9 @@
     "test": "bun test",
     "test:watch": "bun test --watch",
     "typecheck": "bun check && bun check -p packages/shared && bun check -p packages/backend && bun check -p packages/frontend && bun check -p packages/infra",
-    "test:emulator": "bun test packages/backend/tests/emulator",
-    "seed": "bun run packages/backend/scripts/seed.ts",
+    "test:emulator": "bun run --filter @arc-team-manager/backend test:emulator",
+    "test:e2e": "bun run --filter @arc-team-manager/frontend test:e2e",
+    "seed": "bun run --filter @arc-team-manager/backend seed",
     "synth": "bun run --filter @arc-team-manager/infra synth"
   },
   "devDependencies": {

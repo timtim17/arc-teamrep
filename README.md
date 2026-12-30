@@ -34,7 +34,10 @@ bun test
 bun run typecheck
 bun run build
 bun run synth
+bun run test:e2e
 ```
+
+The Playwright E2E suite runs the full mock-mode team lifecycle (login, create team, acquire, transfer, POC add/remove, direct SPA route load) against a dedicated mock-mode server on port `4399`. Install the browser once with `bunx playwright install chromium`.
 
 Emulator integration tests run when `DYNAMODB_ENDPOINT` or `AWS_ENDPOINT_URL` is set; see `.kiro/specs/discord-team-role-manager/handoff.md` for the AWS Emulator container recipe.
 

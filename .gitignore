@@ -16,3 +16,7 @@ cdk.out/
 *.log
 coverage/
 .DS_Store
+
+# Playwright
+playwright-report/
+test-results/

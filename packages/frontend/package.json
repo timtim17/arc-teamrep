@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "build": "bun check && bun build ./index.html --outdir ./dist --public-path / --minify",
-    "preview": "bun run scripts/preview.ts"
+    "preview": "bun run scripts/preview.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@arc-team-manager/shared": "workspace:*",
@@ -15,6 +16,7 @@
     "@awesome.me/webawesome": "^3.16.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12"
   }

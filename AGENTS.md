@@ -25,6 +25,7 @@
   - `bun run --filter @arc-team-manager/backend dev` (`:3000`)
   - `bun run --filter @arc-team-manager/frontend dev` (proxies `/api` to `:3000`)
 - Tests: `bun test`
+- Browser E2E (Playwright, mock mode, port `4399`): `bun run test:e2e` (install browser once with `bunx playwright install chromium`)
 - Typecheck: `bun check` (or `bun check -p packages/<name>`); root `bun run typecheck` checks root plus all four workspace packages. Do not add `tsc`/`prettier` dependencies or alias scripts.
 - CDK synth: `bun run synth` (or `bun run --filter @arc-team-manager/infra synth`).
 - Root `bun run build` builds the frontend SPA to `packages/frontend/dist`.
