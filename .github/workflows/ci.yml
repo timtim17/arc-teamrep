@@ -101,8 +101,11 @@ jobs:
       - name: Wait for emulator TLS material
         run: |
           for _ in $(seq 1 60); do
-            if [ -f "$RUNNER_TEMP/emulator/9297/ca.pem" ] && \
-               [ -f "$RUNNER_TEMP/emulator/9297/emulator_credentials" ]; then
+            if docker exec arc-aws-emulator test -f /home/emulator/.aws/emulator/9297/ca.pem && \
+               docker exec arc-aws-emulator test -f /home/emulator/.aws/emulator/9297/emulator_credentials; then
+              docker exec arc-aws-emulator chmod 755 /home/emulator/.aws/emulator/9297
+              docker exec arc-aws-emulator chmod 644 /home/emulator/.aws/emulator/9297/ca.pem \
+                /home/emulator/.aws/emulator/9297/emulator_credentials
               exit 0
             fi
             sleep 1

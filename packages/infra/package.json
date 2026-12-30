@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "aws-cdk": "^2.1152.0"
+    "aws-cdk": "^2.1152.0",
+    "esbuild": "^0.28.2"
   }
 }
