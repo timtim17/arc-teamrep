@@ -13,7 +13,7 @@
 - `packages/backend/` — Hono app (`src/app.ts`), Lambda event handler (`src/lambda.ts`), local Node server (`src/index.ts`), services/store, tests, seed script.
 - `packages/frontend/` — Bun + Preact + `wouter-preact` SPA. Uses Bun's native HTML-import dev server and Bun's bundler; **no Vite**.
 - `packages/infra/` — CDK scaffold only until Phase 3.
-- Root `src/`, `public/`, `bin/`, `lib/` — legacy Astro/CDK code; leave intact until Phase 4.
+- Root `src/`, `public/`, `bin/`, `lib/` — legacy Astro/CDK code; leave intact until Phase 4. Dependencies belong in each workspace package; root keeps only legacy Astro/CDK/root-script deps.
 
 ## Commands
 
