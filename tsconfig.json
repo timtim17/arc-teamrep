@@ -5,7 +5,8 @@
     "src/**/*",
     "bin/**/*",
     "lib/**/*",
-    "tests/**/*"
+    "tests/**/*",
+    "scripts/**/*"
   ],
   "exclude": [
     "dist",

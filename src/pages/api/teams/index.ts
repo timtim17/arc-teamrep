@@ -21,12 +21,13 @@ export const GET: APIRoute = async ({ locals }) => {
 
     const enriched = await Promise.all(
       teams.map(async (team) => {
-        const pocs = await store.listPOCsByTeam(team.id);
+        const memberships = await store.listMembershipsByTeam(team.id);
+        const pocCount = memberships.filter((membership) => membership.isPOC).length;
         return {
           ...team,
           url: `${config.appUrl}/teams/${team.key}`,
           path: `/teams/${team.key}`,
-          pocCount: pocs.length,
+          pocCount,
         };
       }),
     );

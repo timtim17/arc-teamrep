@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { apiFetch } from './api';
+import type { DiscordSyncResult } from '../lib/types';
 
 interface TransferFormProps {
   teamKey: string;
@@ -62,6 +63,10 @@ export default function TransferForm({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [syncFailed, setSyncFailed] = useState(false);
+  const [retryingSync, setRetryingSync] = useState(false);
+  const [transferCompleted, setTransferCompleted] = useState(false);
 
   async function handleInitiate() {
     setLoading(true);
@@ -99,17 +104,55 @@ export default function TransferForm({
     setLoading(true);
     setError(null);
     setMessage(null);
+    setSyncWarning(null);
+    setSyncFailed(false);
     try {
-      await apiFetch('/api/transfer/confirm', {
+      const data = await apiFetch<{ sync?: DiscordSyncResult[] }>('/api/transfer/confirm', {
         method: 'POST',
         body: JSON.stringify({ token: token.trim() }),
       });
+      const failed = (data.sync ?? []).filter((result) => !result.ok);
       setMessage('Team Rep role transferred successfully!');
+      setTransferCompleted(true);
       setTransferUrl(null);
+      if (failed.length > 0) {
+        setSyncFailed(true);
+        setSyncWarning(
+          `Database updated, but Discord role sync failed for ${failed
+            .map((result) => `${result.userId} (${result.error ?? 'unknown error'})`)
+            .join(', ')}. An Operator can retry syncing the affected user.`,
+        );
+      } else {
+        // Mirror the acquire flow: go straight to the team dashboard as the new Team Rep.
+        window.location.href = `/teams/${encodeURIComponent(teamKey)}`;
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to confirm transfer');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleRetrySync() {
+    setRetryingSync(true);
+    setError(null);
+    try {
+      const data = await apiFetch<{ sync?: DiscordSyncResult }>('/api/roles/sync', {
+        method: 'POST',
+      });
+      if (data.sync && data.sync.ok) {
+        setSyncFailed(false);
+        setSyncWarning(null);
+        setMessage('Your Discord roles synced successfully.');
+      } else {
+        setSyncWarning(
+          `Discord role sync is still failing: ${data.sync?.error ?? 'unknown error'}.`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not retry Discord sync');
+    } finally {
+      setRetryingSync(false);
     }
   }
 
@@ -119,8 +162,28 @@ export default function TransferForm({
 
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
       {message && <p class="arc-alert arc-alert-success">{message}</p>}
+      {syncWarning && <p class="arc-alert arc-alert-error">{syncWarning}</p>}
+      {syncFailed && (
+        <button
+          type="button"
+          class="arc-btn arc-btn-secondary"
+          disabled={retryingSync}
+          onClick={() => void handleRetrySync()}
+        >
+          {retryingSync ? 'Retrying sync...' : 'Retry My Discord Sync'}
+        </button>
+      )}
 
-      {initialToken ? (
+      {initialToken && transferCompleted ? (
+        <div>
+          <p class="arc-muted">
+            This transfer link has been used. You can manage the team from its dashboard.
+          </p>
+          <a href={`/teams/${encodeURIComponent(teamKey)}`} class="arc-btn arc-btn-primary">
+            Go to Team Dashboard
+          </a>
+        </div>
+      ) : initialToken ? (
         <form onSubmit={handleConfirm}>
           <p class="arc-muted">
             Accepting this transfer will grant you the Team Rep role and immediately remove the
@@ -135,8 +198,8 @@ export default function TransferForm({
         <>
           <p class="arc-muted">
             Share a one-time transfer link with your incoming Team Rep. Once they accept it, your
-            Team Rep role and access to manage this team will be removed immediately. (You will
-            only keep the Point of Contact role if you are still assigned as a POC on a team.)
+            Team Rep role and access to manage this team will be removed immediately. You will
+            remain a Point of Contact for this team; the new Team Rep can remove that if desired.
           </p>
 
           {transferUrl ? (

@@ -6,6 +6,7 @@ import {
   waitUntilTableExists,
 } from '@aws-sdk/client-dynamodb';
 import { generateId, generateTeamKey } from '../../src/lib/crypto';
+import { ConflictError } from '../../src/lib/errors';
 import { DynamoDataStore } from '../../src/lib/store';
 import type { Team } from '../../src/lib/types';
 
@@ -53,7 +54,6 @@ describeIfEmulator('DynamoDataStore (AWS Emulator / DynamoDB Local)', () => {
           { AttributeName: 'key', AttributeType: 'S' },
           { AttributeName: 'userId', AttributeType: 'S' },
           { AttributeName: 'teamId', AttributeType: 'S' },
-          { AttributeName: 'teamRepUserId', AttributeType: 'S' },
         ],
         KeySchema: [
           { AttributeName: 'pk', KeyType: 'HASH' },
@@ -66,16 +66,11 @@ describeIfEmulator('DynamoDataStore (AWS Emulator / DynamoDB Local)', () => {
             Projection: { ProjectionType: 'ALL' },
           },
           {
-            IndexName: 'poc-user-index',
+            IndexName: 'member-user-index',
             KeySchema: [
               { AttributeName: 'userId', KeyType: 'HASH' },
               { AttributeName: 'teamId', KeyType: 'RANGE' },
             ],
-            Projection: { ProjectionType: 'ALL' },
-          },
-          {
-            IndexName: 'rep-user-index',
-            KeySchema: [{ AttributeName: 'teamRepUserId', KeyType: 'HASH' }],
             Projection: { ProjectionType: 'ALL' },
           },
         ],
@@ -142,22 +137,66 @@ describeIfEmulator('DynamoDataStore (AWS Emulator / DynamoDB Local)', () => {
     expect(teams.some((t) => t.id === id)).toBe(true);
   });
 
-  it('persists POC assignments and queries poc-user-index GSI', async () => {
-    const teamId = generateId();
-    await store.addPOCAssignment({
-      pk: `TEAM#${teamId}`,
-      sk: 'POC#user-123',
+  it('persists memberships, queries member-user-index GSI, and enforces conditional acquire/transfer', async () => {
+    const id = generateId();
+    const team: Team = {
+      pk: `TEAM#${id}`,
+      sk: 'METADATA',
+      id,
+      key: generateTeamKey(),
+      name: 'Membership Team',
+      createdAt: new Date().toISOString(),
+      discordGuildId: 'guild-emu',
+      createdBy: 'op-emu',
+    };
+    await store.createTeam(team);
+    const teamId = team.id;
+
+    await store.addPOCMembership({
       teamId,
       userId: 'user-123',
       username: 'emu_poc',
       addedBy: 'rep-1',
-      addedAt: new Date().toISOString(),
     });
+    expect(await store.getMembership(teamId, 'user-123')).toMatchObject({
+      isTeamRep: false,
+      isPOC: true,
+    });
+    expect(await store.listMembershipsByUser('user-123')).toHaveLength(1);
+    expect(await store.listMembershipsByTeam(teamId)).toHaveLength(1);
+    expect(await store.removePOCMembership(teamId, 'user-123')).toBe(true);
+    expect(await store.listMembershipsByUser('user-123')).toHaveLength(0);
 
-    expect(await store.listPOCsByTeam(teamId)).toHaveLength(1);
-    expect(await store.listPOCAssignmentsByUser('user-123')).toHaveLength(1);
-    expect(await store.removePOCAssignment(teamId, 'user-123')).toBe(true);
-    expect(await store.listPOCsByTeam(teamId)).toHaveLength(0);
+    await store.acquireTeamRep({
+      teamId,
+      userId: 'rep-emu-1',
+      username: 'rep_one',
+      addedBy: 'rep-emu-1',
+    });
+    await expect(
+      store.acquireTeamRep({
+        teamId,
+        userId: 'rep-emu-2',
+        username: 'rep_two',
+        addedBy: 'rep-emu-2',
+      }),
+    ).rejects.toThrow(ConflictError);
+    expect((await store.listTeamsByRep('rep-emu-1')).map((t) => t.id)).toEqual([teamId]);
+
+    await store.transferTeamRep(teamId, 'rep-emu-1', {
+      teamId,
+      userId: 'rep-emu-2',
+      username: 'rep_two',
+      addedBy: 'rep-emu-2',
+    });
+    expect(await store.getMembership(teamId, 'rep-emu-1')).toMatchObject({
+      isTeamRep: false,
+      isPOC: true,
+    });
+    expect(await store.getMembership(teamId, 'rep-emu-2')).toMatchObject({
+      isTeamRep: true,
+      isPOC: true,
+    });
   });
 
   it('saves, reads, and deletes pending transfers', async () => {

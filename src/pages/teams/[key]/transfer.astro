@@ -3,8 +3,6 @@ import Layout from '../../../layouts/Layout.astro';
 import AuthGuard from '../../../components/AuthGuard.astro';
 import TransferForm from '../../../components/TransferForm.island';
 import { getConfig } from '../../../lib/config';
-import { getDiscordClient } from '../../../lib/discord';
-import { isTeamRep } from '../../../lib/roles';
 import { getDataStore } from '../../../lib/store';
 
 const teamKey = Astro.params.key ?? '';
@@ -16,13 +14,13 @@ let initialTransferUrl: string | undefined;
 let initialExpiresAt: number | undefined;
 
 if (session) {
-  const member = await getDiscordClient().getMemberById(session.userId);
-  canInitiate = isTeamRep(member?.roles ?? session.roles);
+  const store = getDataStore();
+  const team = await store.getTeamByKey(teamKey);
+  if (team) {
+    const membership = await store.getMembership(team.id, session.userId);
+    canInitiate = membership?.isTeamRep === true;
 
-  if (canInitiate && !token) {
-    const store = getDataStore();
-    const team = await store.getTeamByKey(teamKey);
-    if (team) {
+    if (canInitiate && !token) {
       const pending = await store.getPendingTransfer(team.id);
       if (pending) {
         const config = getConfig();

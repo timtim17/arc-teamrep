@@ -2,7 +2,6 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { logAuditEvent } from '../../../lib/audit';
 import { requireSession } from '../../../lib/auth';
-import { getConfig } from '../../../lib/config';
 import { getDiscordClient } from '../../../lib/discord';
 import {
   errorResponse,
@@ -10,20 +9,18 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../../lib/errors';
-import { executeAtomicTeamRepTransfer, isOperator, isServerDev } from '../../../lib/roles';
-import { setSessionCookie } from '../../../lib/session';
+import { syncUsersDiscordRoles } from '../../../lib/roles';
 import { getDataStore } from '../../../lib/store';
 
 const ConfirmTransferSchema = z.object({
   token: z.string().min(1, 'Transfer token is required'),
 });
 
-export const POST: APIRoute = async ({ locals, request, cookies }) => {
+export const POST: APIRoute = async ({ locals, request }) => {
   try {
     const session = requireSession(locals);
     const store = getDataStore();
     const discord = getDiscordClient();
-    const config = getConfig();
 
     const rawBody = await request.json().catch(() => null);
     const parsed = ConfirmTransferSchema.safeParse(rawBody);
@@ -45,24 +42,28 @@ export const POST: APIRoute = async ({ locals, request, cookies }) => {
       throw new NotFoundError('Team not found');
     }
 
-    const outgoingPOCAssignments = await store.listPOCAssignmentsByUser(pending.fromUserId);
-    await executeAtomicTeamRepTransfer(discord, pending.fromUserId, session.userId, {
-      removePOCFromOutgoing: outgoingPOCAssignments.length === 0,
-    });
-    await store.setTeamRep(team.id, session.userId);
-    await store.deletePendingTransfer(team.id);
-
-    const updatedRoles = Array.from(
-      new Set([...session.roles, config.discordTeamRepRoleId, config.discordPocRoleId]),
-    );
-    await setSessionCookie(cookies, {
+    // Conditional DB write: succeeds only if pending.fromUserId is still rep.
+    await store.transferTeamRep(team.id, pending.fromUserId, {
+      teamId: team.id,
       userId: session.userId,
       username: session.username,
-      avatar: session.avatar,
-      roles: updatedRoles,
-      isOperator: isOperator(updatedRoles),
-      isServerDev: isServerDev(updatedRoles),
+      addedBy: session.userId,
     });
+    await store.deletePendingTransfer(team.id);
+
+    const syncResults = await syncUsersDiscordRoles(discord, store, [
+      pending.fromUserId,
+      session.userId,
+    ]);
+    for (const sync of syncResults.filter((result) => !result.ok)) {
+      logAuditEvent({
+        eventType: 'DISCORD_SYNC_FAILED',
+        actorUserId: session.userId,
+        teamId: team.id,
+        targetUserId: sync.userId,
+        reason: sync.error,
+      });
+    }
 
     logAuditEvent({
       eventType: 'TEAM_REP_TRANSFER_COMPLETED',
@@ -71,7 +72,13 @@ export const POST: APIRoute = async ({ locals, request, cookies }) => {
       targetUserId: pending.fromUserId,
     });
 
-    return jsonResponse({ ok: true, teamId: team.id, teamName: team.name, newTeamRepUserId: session.userId });
+    return jsonResponse({
+      ok: true,
+      teamId: team.id,
+      teamName: team.name,
+      newTeamRepUserId: session.userId,
+      sync: syncResults,
+    });
   } catch (err) {
     return errorResponse(err);
   }

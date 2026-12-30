@@ -2,8 +2,6 @@
 import Layout from '../layouts/Layout.astro';
 import TeamList from '../components/TeamList.island';
 import SelfRemovePOC from '../components/SelfRemovePOC.island';
-import { getDiscordClient } from '../lib/discord';
-import { isPOC, isTeamRep } from '../lib/roles';
 import { getDataStore } from '../lib/store';
 import type { Team } from '../lib/types';
 
@@ -12,14 +10,18 @@ const authError = Astro.url.searchParams.get('authError');
 
 let userIsPOC = false;
 let userIsTeamRep = false;
+let canSelfRemovePOC = false;
 let repTeams: Team[] = [];
 if (session) {
-  const member = await getDiscordClient().getMemberById(session.userId);
-  const roles = member?.roles ?? session.roles;
-  userIsPOC = isPOC(roles);
-  userIsTeamRep = isTeamRep(roles);
+  const store = getDataStore();
+  const memberships = await store.listMembershipsByUser(session.userId);
+  userIsPOC = memberships.some((membership) => membership.isPOC);
+  userIsTeamRep = memberships.some((membership) => membership.isTeamRep);
+  canSelfRemovePOC = memberships.some(
+    (membership) => membership.isPOC && !membership.isTeamRep,
+  );
   if (userIsTeamRep) {
-    repTeams = await getDataStore().listTeamsByRep(session.userId);
+    repTeams = await store.listTeamsByRep(session.userId);
   }
 }
 ---
@@ -51,7 +53,7 @@ if (session) {
             {userIsTeamRep && <span class="arc-badge arc-badge-rep">Team Rep</span>}
             {userIsPOC && <span class="arc-badge arc-badge-poc">Point of Contact</span>}
           </div>
-          {userIsPOC && (
+          {canSelfRemovePOC && (
             <div style="margin-top: 1rem;">
               <p class="arc-muted">You currently hold the Point of Contact role.</p>
               <SelfRemovePOC client:load />

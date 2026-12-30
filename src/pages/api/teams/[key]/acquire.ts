@@ -1,61 +1,46 @@
 import type { APIRoute } from 'astro';
 import { logAuditEvent } from '../../../../lib/audit';
 import { requireSession, requireTeamByKey } from '../../../../lib/auth';
-import { getConfig } from '../../../../lib/config';
 import { getDiscordClient } from '../../../../lib/discord';
 import { errorResponse, jsonResponse } from '../../../../lib/errors';
-import { getTeamRoleStatus, isOperator, isServerDev, isTeamRep } from '../../../../lib/roles';
-import { setSessionCookie } from '../../../../lib/session';
+import { getTeamRoleStatus, syncUserDiscordRoles } from '../../../../lib/roles';
 import { getDataStore } from '../../../../lib/store';
 
-export const POST: APIRoute = async ({ params, locals, cookies }) => {
+export const POST: APIRoute = async ({ params, locals }) => {
   try {
     const session = requireSession(locals);
     const store = getDataStore();
     const discord = getDiscordClient();
-    const config = getConfig();
     const team = await requireTeamByKey(store, params.key);
 
-    const member = await discord.getMemberById(session.userId);
-    const currentRoles = member?.roles ?? session.roles;
+    // Conditional DB write: succeeds only if this team currently has no Team Rep.
+    const membership = await store.acquireTeamRep({
+      teamId: team.id,
+      userId: session.userId,
+      username: session.username,
+      addedBy: session.userId,
+    });
 
-    if (!isTeamRep(currentRoles)) {
-      await discord.addRole(session.userId, config.discordTeamRepRoleId);
-      await discord.addRole(session.userId, config.discordPocRoleId);
-      const updatedRoles = Array.from(
-        new Set([...currentRoles, config.discordTeamRepRoleId, config.discordPocRoleId]),
-      );
+    logAuditEvent({
+      eventType: 'TEAM_REP_ACQUIRED',
+      actorUserId: session.userId,
+      teamId: team.id,
+    });
 
-      await setSessionCookie(cookies, {
-        userId: session.userId,
-        username: session.username,
-        avatar: session.avatar,
-        roles: updatedRoles,
-        isOperator: isOperator(updatedRoles),
-        isServerDev: isServerDev(updatedRoles),
-      });
-
+    // Keep the DB change even if Discord fails; report the failure so it can be retried.
+    const sync = await syncUserDiscordRoles(discord, store, session.userId);
+    if (!sync.ok) {
       logAuditEvent({
-        eventType: 'TEAM_REP_ACQUIRED',
+        eventType: 'DISCORD_SYNC_FAILED',
         actorUserId: session.userId,
         teamId: team.id,
+        targetUserId: session.userId,
+        reason: sync.error,
       });
     }
 
-    await store.setTeamRep(team.id, session.userId);
-
-    const status = await getTeamRoleStatus(
-      team,
-      {
-        ...session,
-        roles: Array.from(
-          new Set([...currentRoles, config.discordTeamRepRoleId, config.discordPocRoleId]),
-        ),
-      },
-      discord,
-      store,
-    );
-    return jsonResponse({ ok: true, status });
+    const status = await getTeamRoleStatus(team, session, discord, store);
+    return jsonResponse({ ok: true, status, membership, sync });
   } catch (err) {
     return errorResponse(err);
   }

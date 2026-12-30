@@ -4,8 +4,8 @@ import { requireSession, requireTeamByKey } from '../../../../../lib/auth';
 import { getConfig } from '../../../../../lib/config';
 import { generateToken } from '../../../../../lib/crypto';
 import { getDiscordClient } from '../../../../../lib/discord';
-import { errorResponse, ForbiddenError, jsonResponse } from '../../../../../lib/errors';
-import { isTeamRep } from '../../../../../lib/roles';
+import { errorResponse, jsonResponse } from '../../../../../lib/errors';
+import { requireTeamRepActor } from '../../../../../lib/roles';
 import { getDataStore } from '../../../../../lib/store';
 import type { PendingTransfer } from '../../../../../lib/types';
 
@@ -19,10 +19,8 @@ export const POST: APIRoute = async ({ params, locals }) => {
     const config = getConfig();
     const team = await requireTeamByKey(store, params.key);
 
-    const member = await discord.getMemberById(session.userId);
-    if (!member || !isTeamRep(member.roles)) {
-      throw new ForbiddenError('Only the current Team Rep can initiate a role transfer');
-    }
+    // Authorize against DynamoDB membership for this specific team.
+    await requireTeamRepActor(team, session, discord, store);
 
     const nowSeconds = Math.floor(Date.now() / 1000);
     const token = generateToken(24);

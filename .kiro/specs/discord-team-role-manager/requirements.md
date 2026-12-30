@@ -36,18 +36,18 @@ The Discord Team Role Manager is a web application that helps ARC Robotics Disco
 2.3 WHEN creating a new team, THE System SHALL generate a unique URL key/hash for the team
 2.4 THE System SHALL store the mapping between team URL keys and team information
 2.5 THE System SHALL store which Points of Contact are assigned to each team
-2.6 THE System SHALL use Discord roles as the source of truth for team membership
+2.6 THE System SHALL store Team Rep and Point of Contact membership in DynamoDB as the source of truth, per `(teamId, userId)`, with Discord roles projected from that membership
 
 ### Requirement 3: Team Role Assignment and Verification
 
 **User Story:** As a Team Rep, I want the system to recognize my role and provide appropriate management options so that I can lead my team effectively.
 
 #### Acceptance Criteria
-3.1 WHEN a user accesses a team URL and has the Team Rep role in Discord, THE System SHALL recognize them as the team representative
-3.2 WHEN a user accesses a team URL and lacks the Team Rep role, THEN THE System SHALL not grant them team representative privileges
+3.1 WHEN a user accesses a team URL and has Team Rep membership in DynamoDB for that specific team, THE System SHALL recognize them as that team's representative
+3.2 WHEN a user accesses a team URL and lacks Team Rep membership in DynamoDB for that specific team, THEN THE System SHALL not grant them team representative privileges for that team
 3.3 WHILE a user is recognized as team representative, THE System SHALL provide them with a URL to transfer the Team Rep role
 3.4 WHILE a user is recognized as team representative, THE System SHALL provide them with a web interface to manage Points of Contact
-3.5 WHERE a user is given a team URL by an Operator and lacks the Team Rep role, THE System SHALL allow them to acquire the Team Rep role
+3.5 WHERE a user is given a team URL by an Operator and the team currently has no Team Rep, THE System SHALL allow them to acquire Team Rep membership for that team
 
 ### Requirement 4: Role Transfer Management
 
@@ -67,7 +67,7 @@ The Discord Team Role Manager is a web application that helps ARC Robotics Disco
 5.2 WHEN a team representative enters a Discord username in the POC management interface, THE System SHALL add the Point of Contact role to that user
 5.3 WHEN a team representative selects a Point of Contact to remove, THE System SHALL remove the Point of Contact role from that user
 5.4 THE System SHALL use Discord API calls to add and remove POC roles
-5.5 WHILE a user has the Point of Contact role, THE System SHALL allow them to remove their own POC role via a simple button
+5.5 WHILE a user has Point of Contact membership and is not Team Rep for that team, THE System SHALL allow them to remove their own POC membership via a simple button
 5.6 WHEN a user logs into the main application page and has the Point of Contact role, THE System SHALL provide an option to remove the role
 
 ### Requirement 6: POC Assignment Security

@@ -26,7 +26,7 @@ export class BackendStack extends cdk.Stack {
     const removalPolicy = isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY;
 
     // Single-table design for Team metadata (PK: TEAM#<id>, SK: METADATA)
-    // and POC assignments (PK: TEAM#<teamId>, SK: POC#<userId>)
+    // and per-(teamId, userId) memberships (PK: TEAM#<teamId>, SK: MEMBER#<userId>)
     this.teamsTable = new dynamodb.Table(this, 'TeamsTable', {
       tableName: `arc-team-manager-${props.stage}-teams`,
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
@@ -44,18 +44,11 @@ export class BackendStack extends cdk.Stack {
       projectionType: dynamodb.ProjectionType.ALL,
     });
 
-    // Lookup all teams a POC belongs to (used for self-removal & audit)
+    // Lookup all team memberships for a user (authorization, role sync, self-removal, rep teams)
     this.teamsTable.addGlobalSecondaryIndex({
-      indexName: 'poc-user-index',
+      indexName: 'member-user-index',
       partitionKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'teamId', type: dynamodb.AttributeType.STRING },
-      projectionType: dynamodb.ProjectionType.ALL,
-    });
-
-    // Lookup teams currently represented by a Team Rep (non-authoritative UI shortcut)
-    this.teamsTable.addGlobalSecondaryIndex({
-      indexName: 'rep-user-index',
-      partitionKey: { name: 'teamRepUserId', type: dynamodb.AttributeType.STRING },
       projectionType: dynamodb.ProjectionType.ALL,
     });
 

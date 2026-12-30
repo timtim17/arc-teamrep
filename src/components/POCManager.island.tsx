@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiFetch } from './api';
-import type { POCAssignment, TeamRoleStatus } from '../lib/types';
+import type { DiscordSyncResult, TeamMembership, TeamRoleStatus } from '../lib/types';
 
 interface POCManagerProps {
   teamKey: string;
 }
 
 export default function POCManager({ teamKey }: POCManagerProps) {
-  const [pocs, setPocs] = useState<POCAssignment[]>([]);
+  const [pocs, setPocs] = useState<TeamMembership[]>([]);
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [canManage, setCanManage] = useState(false);
 
   async function loadPOCs() {
@@ -39,12 +40,21 @@ export default function POCManager({ teamKey }: POCManagerProps) {
     setSubmitting(true);
     setError(null);
     setMessage(null);
+    setSyncWarning(null);
     try {
-      await apiFetch(`/api/teams/${encodeURIComponent(teamKey)}/poc`, {
-        method: 'POST',
-        body: JSON.stringify({ username: username.trim() }),
-      });
+      const data = await apiFetch<{ sync?: DiscordSyncResult }>(
+        `/api/teams/${encodeURIComponent(teamKey)}/poc`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ username: username.trim() }),
+        },
+      );
       setMessage(`Added ${username.trim()} as a Point of Contact.`);
+      if (data.sync && !data.sync.ok) {
+        setSyncWarning(
+          `Saved to the database, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}. Retry the action when ready.`,
+        );
+      }
       setUsername('');
       await loadPOCs();
     } catch (err) {
@@ -57,12 +67,18 @@ export default function POCManager({ teamKey }: POCManagerProps) {
   async function handleRemovePOC(userId: string, displayName?: string) {
     setError(null);
     setMessage(null);
+    setSyncWarning(null);
     try {
-      await apiFetch(
+      const data = await apiFetch<{ sync?: DiscordSyncResult }>(
         `/api/teams/${encodeURIComponent(teamKey)}/poc/${encodeURIComponent(userId)}`,
         { method: 'DELETE' },
       );
       setMessage(`Removed ${displayName ?? userId} from Points of Contact.`);
+      if (data.sync && !data.sync.ok) {
+        setSyncWarning(
+          `Saved to the database, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}. Retry the action when ready.`,
+        );
+      }
       await loadPOCs();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove Point of Contact');
@@ -80,6 +96,7 @@ export default function POCManager({ teamKey }: POCManagerProps) {
 
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
       {message && <p class="arc-alert arc-alert-success">{message}</p>}
+      {syncWarning && <p class="arc-alert arc-alert-error">{syncWarning}</p>}
 
       {!canManage ? (
         <p class="arc-alert arc-alert-error">
@@ -109,17 +126,24 @@ export default function POCManager({ teamKey }: POCManagerProps) {
                 <li key={poc.userId} class="arc-list-item">
                   <div>
                     <strong>{poc.username || poc.userId}</strong>
+                    {poc.isTeamRep && (
+                      <span class="arc-badge arc-badge-rep" style="margin-left: 0.5rem;">
+                        Team Rep
+                      </span>
+                    )}
                     <div class="arc-meta">
                       ID: {poc.userId} · Added {new Date(poc.addedAt).toLocaleDateString()}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    class="arc-btn arc-btn-danger"
-                    onClick={() => void handleRemovePOC(poc.userId, poc.username)}
-                  >
-                    Remove
-                  </button>
+                  {!poc.isTeamRep && (
+                    <button
+                      type="button"
+                      class="arc-btn arc-btn-danger"
+                      onClick={() => void handleRemovePOC(poc.userId, poc.username)}
+                    >
+                      Remove
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

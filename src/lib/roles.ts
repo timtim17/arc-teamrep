@@ -1,8 +1,15 @@
 import { getConfig } from './config';
 import type { DiscordClient } from './discord';
-import { ForbiddenError } from './errors';
+import { ExternalServiceError, ForbiddenError } from './errors';
 import type { DataStore } from './store';
-import type { DiscordMember, Team, TeamRoleStatus, UserSession } from './types';
+import type {
+  DiscordMember,
+  DiscordSyncResult,
+  Team,
+  TeamMembership,
+  TeamRoleStatus,
+  UserSession,
+} from './types';
 
 export function hasRole(memberOrRoles: DiscordMember | string[], roleId: string): boolean {
   const roles = Array.isArray(memberOrRoles) ? memberOrRoles : memberOrRoles.roles;
@@ -21,17 +28,76 @@ export function isAdmin(roles: string[]): boolean {
   return isOperator(roles) || isServerDev(roles);
 }
 
-export function isTeamRep(roles: string[]): boolean {
-  return hasRole(roles, getConfig().discordTeamRepRoleId);
-}
-
-export function isPOC(roles: string[]): boolean {
-  return hasRole(roles, getConfig().discordPocRoleId);
+export interface TeamActor {
+  session: UserSession;
+  membership: TeamMembership | null;
+  isTeamRep: boolean;
+  isPOC: boolean;
+  isOperator: boolean;
+  isServerDev: boolean;
+  isAdmin: boolean;
 }
 
 /**
- * Verifies user's current role status for a team against live/mock Discord API.
- * Discord roles are always the source of truth (Requirement 2.6, 3.1, 3.2).
+ * Resolves team-scoped permissions for a specific team.
+ * Team Rep/POC status comes ONLY from DynamoDB membership for that team.
+ * Operator and Server Dev still come from Discord roles.
+ */
+export async function getTeamActor(
+  team: Team,
+  session: UserSession,
+  discord: DiscordClient,
+  store: DataStore,
+): Promise<TeamActor> {
+  const membership = await store.getMembership(team.id, session.userId);
+  const member = await discord.getMemberById(session.userId);
+  const currentRoles = member?.roles ?? session.roles;
+  const operator = isOperator(currentRoles);
+  const serverDev = isServerDev(currentRoles);
+
+  return {
+    session,
+    membership,
+    isTeamRep: membership?.isTeamRep === true,
+    isPOC: membership?.isPOC === true,
+    isOperator: operator,
+    isServerDev: serverDev,
+    isAdmin: operator || serverDev,
+  };
+}
+
+export async function requireTeamRepActor(
+  team: Team,
+  session: UserSession,
+  discord: DiscordClient,
+  store: DataStore,
+  message = 'Only the Team Rep for this team can perform this action',
+): Promise<TeamActor> {
+  const actor = await getTeamActor(team, session, discord, store);
+  if (!actor.isTeamRep) {
+    throw new ForbiddenError(message);
+  }
+  return actor;
+}
+
+export async function requireTeamManagerActor(
+  team: Team,
+  session: UserSession,
+  discord: DiscordClient,
+  store: DataStore,
+): Promise<TeamActor> {
+  const actor = await getTeamActor(team, session, discord, store);
+  if (!actor.isTeamRep && !actor.isAdmin) {
+    throw new ForbiddenError(
+      'Only the Team Rep for this team, an Operator, or a Server Dev can manage Points of Contact',
+    );
+  }
+  return actor;
+}
+
+/**
+ * Verifies user's membership status for a specific team from DynamoDB.
+ * Discord is only consulted for Operator/Server Dev roles and never for Team Rep/POC.
  */
 export async function getTeamRoleStatus(
   team: Team,
@@ -39,7 +105,9 @@ export async function getTeamRoleStatus(
   discord: DiscordClient,
   store: DataStore,
 ): Promise<TeamRoleStatus> {
-  const pocs = await store.listPOCsByTeam(team.id);
+  const memberships = await store.listMembershipsByTeam(team.id);
+  const pocs = memberships.filter((membership) => membership.isPOC);
+  const hasTeamRep = memberships.some((membership) => membership.isTeamRep);
   const pendingTransfer = await store.getPendingTransfer(team.id);
 
   if (!session) {
@@ -55,6 +123,7 @@ export async function getTeamRoleStatus(
       isServerDev: false,
       isTeamRep: false,
       isPOC: false,
+      hasTeamRep,
       canAcquireTeamRep: false,
       canManagePOCs: false,
       canTransferTeamRep: false,
@@ -64,7 +133,6 @@ export async function getTeamRoleStatus(
         ? {
             fromUserId: pendingTransfer.fromUserId,
             toUserId: pendingTransfer.toUserId,
-            token: pendingTransfer.token,
             expiresAt: pendingTransfer.expiresAt,
           }
         : null,
@@ -73,11 +141,12 @@ export async function getTeamRoleStatus(
 
   const member = await discord.getMemberById(session.userId);
   const currentRoles = member?.roles ?? session.roles;
+  const membership = memberships.find((m) => m.userId === session.userId) ?? null;
+
+  const userIsTeamRep = membership?.isTeamRep === true;
+  const userIsPOC = membership?.isPOC === true;
   const userIsOperator = isOperator(currentRoles);
   const userIsServerDev = isServerDev(currentRoles);
-  const userIsTeamRep = isTeamRep(currentRoles);
-  const userIsPOC = isPOC(currentRoles);
-  const assignedTeamPOC = pocs.some((p) => p.userId === session.userId);
 
   return {
     team: {
@@ -91,16 +160,16 @@ export async function getTeamRoleStatus(
     isServerDev: userIsServerDev,
     isTeamRep: userIsTeamRep,
     isPOC: userIsPOC,
-    canAcquireTeamRep: !userIsTeamRep,
+    hasTeamRep,
+    canAcquireTeamRep: !hasTeamRep,
     canManagePOCs: userIsTeamRep || userIsOperator || userIsServerDev,
     canTransferTeamRep: userIsTeamRep,
-    assignedTeamPOC,
+    assignedTeamPOC: userIsPOC,
     pocs,
     pendingTransfer: pendingTransfer
       ? {
           fromUserId: pendingTransfer.fromUserId,
           toUserId: pendingTransfer.toUserId,
-          token: pendingTransfer.token,
           expiresAt: pendingTransfer.expiresAt,
         }
       : null,
@@ -108,59 +177,87 @@ export async function getTeamRoleStatus(
 }
 
 /**
- * Executes a Team Rep transfer as an atomic operation:
- * removes the Team Rep role from the current holder and adds it to the new holder.
- * If adding to the new holder fails, rolls back by re-adding the role to the old holder.
+ * Idempotently projects DynamoDB membership into Discord roles for one user.
+ * Only the Team Rep and POC roles are managed here; Operator/Server Dev are untouched.
+ * A role is removed only when no team membership for the user still needs it.
  */
-export async function executeAtomicTeamRepTransfer(
+export async function syncUserDiscordRoles(
   discord: DiscordClient,
-  fromUserId: string,
-  toUserId: string,
-  options?: { removePOCFromOutgoing?: boolean },
-): Promise<void> {
-  const { discordTeamRepRoleId, discordPocRoleId } = getConfig();
-
-  const fromMember = await discord.getMemberById(fromUserId);
-  if (!fromMember || !isTeamRep(fromMember.roles)) {
-    throw new ForbiddenError('Current holder no longer has the Team Rep role');
-  }
-
-  const shouldRemovePOC = Boolean(
-    options?.removePOCFromOutgoing && isPOC(fromMember.roles),
-  );
-
-  await discord.removeRole(fromUserId, discordTeamRepRoleId);
-  if (shouldRemovePOC) {
-    await discord.removeRole(fromUserId, discordPocRoleId);
-  }
+  store: DataStore,
+  userId: string,
+): Promise<DiscordSyncResult> {
+  const addedRoles: string[] = [];
+  const removedRoles: string[] = [];
 
   try {
-    await discord.addRole(toUserId, discordTeamRepRoleId);
-    await discord.addRole(toUserId, discordPocRoleId);
-  } catch (err) {
-    // Best-effort rollback to preserve atomicity
-    try {
-      await discord.addRole(fromUserId, discordTeamRepRoleId);
-      if (shouldRemovePOC) {
-        await discord.addRole(fromUserId, discordPocRoleId);
-      }
-    } catch (rollbackErr) {
-      console.error('Failed to roll back Team Rep role transfer:', rollbackErr);
+    const memberships = await store.listMembershipsByUser(userId);
+    const needsTeamRep = memberships.some((membership) => membership.isTeamRep);
+    const needsPOC = memberships.some((membership) => membership.isPOC);
+    const { discordTeamRepRoleId, discordPocRoleId } = getConfig();
+
+    const member = await discord.getMemberById(userId);
+    if (!member) {
+      throw new ExternalServiceError(`Discord member not found: ${userId}`, 404);
     }
-    throw err;
+
+    const currentRoles = new Set(member.roles);
+    const desiredRoles: Array<{ roleId: string; needed: boolean }> = [
+      { roleId: discordTeamRepRoleId, needed: needsTeamRep },
+      { roleId: discordPocRoleId, needed: needsPOC },
+    ];
+
+    for (const { roleId, needed } of desiredRoles) {
+      if (needed && !currentRoles.has(roleId)) {
+        await discord.addRole(userId, roleId);
+        addedRoles.push(roleId);
+        currentRoles.add(roleId);
+      }
+    }
+
+    for (const { roleId, needed } of desiredRoles) {
+      if (!needed && currentRoles.has(roleId)) {
+        await discord.removeRole(userId, roleId);
+        removedRoles.push(roleId);
+        currentRoles.delete(roleId);
+      }
+    }
+
+    return { userId, ok: true, addedRoles, removedRoles };
+  } catch (err) {
+    return {
+      userId,
+      ok: false,
+      addedRoles,
+      removedRoles,
+      error: err instanceof Error ? err.message : 'Discord role sync failed',
+      retryable: true,
+    };
   }
 }
 
+export async function syncUsersDiscordRoles(
+  discord: DiscordClient,
+  store: DataStore,
+  userIds: string[],
+): Promise<DiscordSyncResult[]> {
+  const uniqueUserIds = Array.from(new Set(userIds));
+  const results: DiscordSyncResult[] = [];
+  for (const userId of uniqueUserIds) {
+    results.push(await syncUserDiscordRoles(discord, store, userId));
+  }
+  return results;
+}
+
 /**
- * Validates that a POC assignment belongs to the specified team before allowing removal.
+ * Validates that a POC membership belongs to the specified team before allowing removal.
  */
 export async function assertPOCBelongsToTeam(
   store: DataStore,
   teamId: string,
   pocUserId: string,
 ): Promise<void> {
-  const assignment = await store.getPOCAssignment(teamId, pocUserId);
-  if (!assignment) {
+  const membership = await store.getMembership(teamId, pocUserId);
+  if (!membership?.isPOC) {
     throw new ForbiddenError('This Point of Contact is not assigned to your team');
   }
 }

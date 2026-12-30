@@ -9,8 +9,10 @@ The Discord Team Role Manager is a web application that enables ARC Robotics Dis
 1. **Astro Frontend**: Provides excellent performance with minimal JavaScript, using Preact islands for interactive components
 2. **AWS CDK Infrastructure**: TypeScript-based infrastructure-as-code for consistency with the application codebase
 3. **Serverless Architecture**: CloudFront + S3 for frontend, Lambda for API routes, DynamoDB for data
-4. **Discord as Source of Truth**: All role information is managed directly in Discord, not duplicated
-5. **URL-based Access Control**: Team-specific operations use hashed URLs for security
+4. **DynamoDB as Source of Truth**: Team Rep and POC membership is stored per `(teamId, userId)` in DynamoDB; Discord roles are an idempotent projection of that membership. Operator and Server Dev roles remain Discord-derived.
+5. **Team-Scoped Authorization**: Every team route authorizes against DynamoDB membership for that specific team, never against the guild-wide Discord `Team Rep` or `POC` roles.
+6. **Conditional Membership Writes**: Team Rep acquisition succeeds only when the team has no rep; acquisition and transfer use DynamoDB conditional writes.
+7. **URL-based Access Control**: Team-specific operations use hashed URLs for security
 
 ## Architecture
 
@@ -20,7 +22,7 @@ graph TB
         CloudFront[CloudFront CDN]
         S3[S3 Bucket<br/>Astro Frontend]
         Lambda[Lambda Functions<br/>Astro API Routes]
-        DynamoDB[(DynamoDB<br/>Team Mappings)]
+        DynamoDB[(DynamoDB<br/>Teams & Membership)]
         Secrets[Secrets Manager<br/>Discord Tokens]
     end
 
@@ -62,14 +64,14 @@ graph TB
    - Serverless deployment via CDK
 
 3. **Data Storage (DynamoDB)**
-   - `teams` table: Team ID, URL key, team name, creation date
+   - `teams` table: team metadata (`PK: TEAM#<id>`, `SK: METADATA`), per-`(teamId, userId)` membership records (`SK: MEMBER#<userId>`) with `isTeamRep`/`isPOC` flags, and a `member-user-index` GSI for listing a user's memberships
    - `pending_transfers` table: Team Rep transfer state with TTL
-   - Minimal state - no user or role storage
+   - DynamoDB is the source of truth for Team Rep and POC membership; Discord roles are a projection
 
 4. **Discord Integration**
    - OAuth 2.0 for authentication (stored in Secrets Manager)
-   - Discord API for role management
-   - Bot token for role assignment operations
+   - Discord API for idempotent role projection (add/remove Team Rep and POC roles based on DynamoDB membership)
+   - Bot token for role assignment operations; if sync fails, the database change is kept, the failure is reported, and a retry is allowed
 
 5. **Infrastructure (AWS CDK)**
    - TypeScript CDK application
@@ -164,11 +166,14 @@ GET    /api/teams/:key/status      - Check user's role status for team
 
 **Role Management Routes**
 ```
+POST   /api/teams/:key/acquire     - Conditionally acquire Team Rep (only if no rep)
 POST   /api/teams/:key/transfer    - Initiate Team Rep transfer
-POST   /api/teams/:key/transfer/confirm - Confirm transfer
+POST   /api/teams/:key/transfer/confirm - Confirm transfer (conditional write)
+POST   /api/transfer/confirm       - Redeem transfer token (conditional write)
 POST   /api/teams/:key/poc         - Add Point of Contact
 DELETE /api/teams/:key/poc/:userId - Remove Point of Contact
-POST   /api/roles/poc/remove       - Self-remove POC role
+POST   /api/roles/poc/remove       - Self-remove POC membership (not while Team Rep)
+POST   /api/roles/sync             - Retry idempotent Discord role sync
 ```
 
 #### Discord API Integration
@@ -180,7 +185,7 @@ POST   /api/roles/poc/remove       - Self-remove POC role
 ### Data Storage Interfaces
 
 **DynamoDB Tables**
-- `TeamsTable`: Single-table design with PK/SK pattern
+- `TeamsTable`: Single-table design with PK/SK pattern (`TEAM#<id>` / `METADATA` and `TEAM#<teamId>` / `MEMBER#<userId>`)
 - `PendingTransfersTable`: Time-limited transfer state
 
 **Secrets Manager**
@@ -197,39 +202,67 @@ Based on prework analysis, the following correctness properties will be implemen
 - Test iterations: 100+ using random team names
 - **Testing Library**: fast-check for property-based testing
 
-### Property 2: Atomic Role Transfer
-**Validates: Requirements 4.2**  
-- When transferring Team Rep role, the operation shall be atomic (remove old, add new)
-- Implementation: Verify both Discord API calls succeed or both fail
-- Test approach: Mock Discord API and verify transaction consistency
+### Property 2: Conditional Team Rep Transfer and Idempotent Discord Projection
+**Validates: Requirements 4.2**
+- Team Rep transfer shall succeed only if `fromUserId` is still the team's Team Rep (DynamoDB conditional write), updating membership atomically
+- After transfer, Discord roles shall be synced idempotently from DynamoDB membership
+- Test approach: Memory/Dynamo store + mock Discord client; verify conditional failure and idempotent re-sync
 
-### Property 3: Role Verification Consistency
-**Validates: Requirements 3.1, 3.2**
-- For any user accessing a team URL, their role verification shall match their actual Discord roles
-- Implementation: Compare system role detection with actual Discord API response
-- Test iterations: 50+ with various role combinations
+### Property 3: Role Verification Consistency from DynamoDB Membership
+**Validates: Requirements 2.6, 3.1, 3.2**
+- For any user accessing a team URL, Team Rep and POC status shall match their DynamoDB membership for that specific team, never their guild-wide Discord `Team Rep` or `POC` roles
+- Operator and Server Dev status still matches Discord roles
+- A Team Rep membership shall always also be a POC membership for that team
+- Test iterations: 50+ with various role and membership combinations
 
 ### Property 4: POC Assignment Validation
 **Validates: Requirements 6.1, 6.2**
-- When a Team Rep attempts to remove a POC, the system shall verify the POC belongs to their team
-- Implementation: Check POC assignment records before allowing removal
+- When a Team Rep attempts to remove a POC, the system shall verify the POC membership belongs to their team
+- A Team Rep cannot remove their own POC membership while they remain Team Rep for that team
+- Implementation: Check DynamoDB membership records before allowing removal
 - Test iterations: Test cross-team removal attempts should always fail
+
+### Property 5: Team-Scoped Authorization
+**Validates: Requirements 3.1, 3.2, 6.2**
+- A Team Rep of team A cannot manage team B unless they are also a Team Rep of team B (in DynamoDB) or an Operator/Server Dev in Discord
+- One user may hold Team Rep and/or POC membership on several teams simultaneously
+- Test approach: Authorize via membership for `(teamId, userId)` and verify cross-team management fails even when stale Discord roles exist
+
+### Property 6: Conditional Team Rep Acquisition
+**Validates: Requirements 3.5**
+- Acquiring Team Rep shall succeed only if the team currently has no Team Rep
+- Concurrent/repeated acquire attempts shall result in at most one Team Rep; failures return a conflict
+- Implementation: DynamoDB conditional write (transaction/condition expression)
+
+### Property 7: Idempotent Discord Role Sync and Retry
+**Validates: Requirements 2.6**
+- After any membership change, Discord Team Rep and POC roles shall be projected idempotently from all of the user's team memberships
+- A Discord role shall be removed only when no remaining membership for that user needs it
+- If Discord fails after a database change, the database change is retained, the sync failure is reported, and retrying sync converges to the correct role set
+
+### Property 8: Team Rep / POC Role Invariant
+**Validates: Requirements 3.1, 5.5**
+- Any Team Rep membership for a team has `isPOC = true` for that same team
+- A Team Rep cannot remove their own POC membership while they remain Team Rep
 
 ### Testing Strategy
 
 **Unit Tests**
 - Team key generation uniqueness
-- Role verification logic
-- POC assignment validation
+- Team-scoped membership authorization and role verification logic
+- POC assignment validation and Team Rep/POC invariant
+- Conditional acquire/transfer semantics
+- Idempotent Discord role sync and retry behavior
 - URL validation
 - CDK construct validation
 
 **Integration Tests**
 - Discord OAuth flow
 - Team creation and management
-- Role transfer operations
+- Role transfer operations and conditional conflicts
 - POC management with assignment validation
-- DynamoDB operations
+- DynamoDB operations and membership indexes
+- Seed script CSV parsing and dry-run behavior
 
 **End-to-End Tests**
 - Complete user flows: authentication, team management, role transfers
@@ -254,18 +287,23 @@ interface Team {
   createdAt: string;    // ISO timestamp
   discordGuildId: string; // Discord server ID
   createdBy: string;    // Discord user ID of creator
+  teamRepUserId?: string | null; // Conditional-write guard for current rep; membership is source of truth
 }
 ```
 
-### POC Assignment Object (DynamoDB)
+### Team Membership Object (DynamoDB)
 ```typescript
-interface POCAssignment {
+interface TeamMembership {
   pk: string;           // "TEAM#${teamId}"
-  sk: string;           // "POC#${userId}"
+  sk: string;           // "MEMBER#${userId}"
   teamId: string;       // Team ID
-  userId: string;       // Discord user ID of POC
-  addedBy: string;      // Discord user ID who added this POC (Team Rep)
+  userId: string;       // Discord user ID
+  username?: string;    // Cached display username (non-authoritative)
+  isTeamRep: boolean;   // Team Rep for this team
+  isPOC: boolean;       // POC for this team (always true when isTeamRep is true)
+  addedBy: string;      // Discord user ID or seed script who added this membership
   addedAt: string;      // ISO timestamp
+  updatedAt: string;    // ISO timestamp
 }
 ```
 
@@ -276,7 +314,8 @@ interface PendingTransfer {
   sk: string;           // "PENDING"
   teamId: string;       // Reference to team
   fromUserId: string;   // Current Team Rep Discord ID
-  toUserId: string;     // New Team Rep Discord ID
+  toUserId: string;     // New Team Rep Discord ID (or empty when open invite)
+  token: string;        // Unique confirmation token
   expiresAt: number;    // TTL timestamp
   createdAt: string;    // ISO timestamp
 }
@@ -287,8 +326,9 @@ interface PendingTransfer {
 interface UserSession {
   userId: string;       // Discord user ID
   username: string;     // Discord username
-  roles: string[];      // Discord role IDs
-  isOperator: boolean;  // Derived from roles
+  roles: string[];      // Discord role IDs (Operator/Server Dev authorization)
+  isOperator: boolean;  // Derived from Discord Operator role
+  isServerDev?: boolean; // Derived from Discord Server Dev role
   exp: number;          // JWT expiration
 }
 ```
@@ -313,20 +353,24 @@ GET    /api/teams/:key/status      - Check user's role status for team
 
 ### Role Management Routes
 ```
+POST   /api/teams/:key/acquire     - Conditionally acquire Team Rep (only if no rep)
 POST   /api/teams/:key/transfer    - Initiate Team Rep transfer
-POST   /api/teams/:key/transfer/confirm - Confirm transfer
+POST   /api/teams/:key/transfer/confirm - Confirm transfer (conditional write)
+POST   /api/transfer/confirm       - Redeem transfer token (conditional write)
 POST   /api/teams/:key/poc         - Add Point of Contact
 DELETE /api/teams/:key/poc/:userId - Remove Point of Contact
-POST   /api/roles/poc/remove       - Self-remove POC role
+POST   /api/roles/poc/remove       - Self-remove POC membership (not while Team Rep)
+POST   /api/roles/sync             - Retry idempotent Discord role sync
 ```
 
 ## Error Handling
 
 1. **Authentication Errors**: Redirect to Discord OAuth or show appropriate UI
 2. **Authorization Errors**: Return 403 with clear permission requirements
-3. **Discord API Errors**: Log and return user-friendly messages
-4. **Rate Limiting**: Implement queueing and retry logic for Discord API calls
-5. **Invalid Team Keys**: Return 404 with generic "team not found" message
+3. **Team Rep Conflicts**: Return 409 when acquiring a team that already has a rep or when a conditional transfer conflicts
+4. **Discord API Errors**: Keep database membership changes, report the sync failure in the response, and allow retry via `POST /api/roles/sync`
+5. **Rate Limiting**: Implement queueing and retry logic for Discord API calls
+6. **Invalid Team Keys**: Return 404 with generic "team not found" message
 
 ## Security Considerations
 
@@ -334,8 +378,8 @@ POST   /api/roles/poc/remove       - Self-remove POC role
 2. **CSRF Protection**: All state-changing operations require CSRF tokens
 3. **Session Security**: HttpOnly, Secure, SameSite cookies for JWT
 4. **Discord Token Storage**: Store in Secrets Manager, never in code
-5. **Team Isolation**: Ensure users cannot access other teams' URLs
-6. **POC Assignment Validation**: Verify POC belongs to team before allowing removal
+5. **Team Isolation**: Authorize every team route against DynamoDB membership for that specific `(teamId, userId)`; never authorize Team Rep/POC from guild-wide Discord roles
+6. **POC Assignment Validation**: Verify POC membership belongs to team before allowing removal; Team Rep always retains POC membership
 7. **Cross-Team Protection**: Prevent Team Reps from managing other teams' POCs
 8. **AWS Security**: Least-privilege IAM roles, encrypted resources, WAF
 
@@ -368,30 +412,7 @@ new pipelines.CodePipeline(this, 'Pipeline', {
 
 ## Testing Strategy
 
-### Unit Tests
-- Team key generation uniqueness
-- Role verification logic
-- URL validation
-- CDK construct validation
-
-### Integration Tests
-- Discord OAuth flow
-- Team creation and management
-- Role transfer operations
-- DynamoDB operations
-
-### End-to-End Tests
-- Complete user flows: authentication, team management, role transfers
-- Cross-team isolation testing
-
-### Property-Based Tests
-**Validates: Requirements 2.3**
-**Property 1: Unique Team Key Generation**
-- For any two distinct team creation requests, the generated URL keys shall be unique
-- Test with 100+ iterations using random team names
-
-**Testing Library**: fast-check for property-based testing in TypeScript
-**Iterations**: Minimum 100 per property test
+See the Correctness Properties section above for the full unit, integration, E2E, and property-based testing strategy (including DynamoDB conditional writes, team-scoped authorization, role invariant, and idempotent Discord sync tests).
 
 ## Implementation Phases
 
@@ -424,12 +445,12 @@ new pipelines.CodePipeline(this, 'Pipeline', {
 - **Package manager:** `bun` (matching existing `bun.lock`).
 - **Astro runtime:** Astro 7 configured with `output: 'server'` and `@astrojs/node` in `standalone` mode for SSR pages, middleware, and API routes.
 - **CDK layout:** Standard root TypeScript CDK layout (`bin/app.ts`, `lib/auth-stack.ts`, `lib/backend-stack.ts`, `lib/frontend-stack.ts`, `lib/monitoring-stack.ts`, `cdk.json`). Templates synthesize via `bun run cdk:synth`.
-- **Single-table DynamoDB:** `TeamsTable` stores both team metadata (`PK: TEAM#<id>`, `SK: METADATA`, GSI `key-index`, optional non-authoritative `teamRepUserId` with GSI `rep-user-index` for home-page links) and POC assignments (`PK: TEAM#<teamId>`, `SK: POC#<userId>`, GSI `poc-user-index`). `PendingTransfersTable` stores active transfer tokens with TTL on `expiresAt` and a `token-index` GSI for single-token `/transfer/<token>` redemption (`POST /api/transfer/confirm`).
+- **Single-table DynamoDB:** `TeamsTable` stores both team metadata (`PK: TEAM#<id>`, `SK: METADATA`, GSI `key-index`, `teamRepUserId` conditional-write guard) and per-`(teamId, userId)` memberships (`PK: TEAM#<teamId>`, `SK: MEMBER#<userId>`, GSI `member-user-index` on `userId`/`teamId`). `PendingTransfersTable` stores active transfer tokens with TTL on `expiresAt` and a `token-index` GSI for single-token `/transfer/<token>` redemption (`POST /api/transfer/confirm`).
 - **Local dev & emulator modes:**
   - `DATA_STORE_MODE=memory` (default) uses `MemoryDataStore`; `DATA_STORE_MODE=dynamodb` uses `DynamoDataStore` with optional `DYNAMODB_ENDPOINT` for DynamoDB Local / LocalStack.
   - `DISCORD_API_MODE=mock` (default) uses `MockDiscordClient` and enables `/auth/mock` with pre-seeded test users; `DISCORD_API_MODE=live` uses `LiveDiscordClient` built on `@discordjs/rest` + `discord-api-types/v10` (built-in per-route rate-limit buckets, no Gateway WebSocket).
 - **Testing:** Uses Bun's built-in `bun:test` + `fast-check` (Vitest removed), plus unit tests for `LiveDiscordClient` (`tests/discord.test.ts`). Verified `tests/emulator/dynamodb.integration.test.ts` (3/3 passing) against the official AWS Emulator (`github.com/aws/aws-emulator`, port `9297`).
 - **Session & CSRF:** `jose` (HS256) JWT in HttpOnly cookie (`arc_session`), plus double-submit CSRF cookie/header (`arc_csrf` / `X-CSRF-Token`) enforced in `src/middleware.ts`.
 - **Branding & UI:** Installed `@awesome.me/webawesome` and copied its full `dist/styles/` directory, `arc-qa`'s `theme.css`, and all three ARC logo SVGs into `public/styles/` and `public/assets/`. `Layout.astro` uses `class="wa-light"` matching `arc-qa`.
-- **Team Rep & POC roles:** Acquiring or receiving Team Rep grants both `Team Rep` and `POC` Discord roles. On transfer, the outgoing Team Rep always loses `Team Rep`, and only loses `POC` if they have no remaining `POCAssignment` records on any team.
+- **Team Rep & POC roles:** DynamoDB membership per `(teamId, userId)` is the source of truth; Discord roles are an idempotent projection. A Team Rep is also a POC for that team and cannot remove their own POC membership while they remain rep. Acquire/transfer use DynamoDB conditional writes. On transfer, the outgoing Team Rep loses `isTeamRep` but keeps their POC membership on that team (and the new Team Rep can remove it if desired). After membership changes, Discord sync adds/removes roles only as needed across all teams for that user; if Discord fails, the DB change is kept, the failure is reported, and sync can be retried (`POST /api/roles/sync`).
 - **Operator & Server Dev roles:** Tracked as separate concepts (`DISCORD_OPERATOR_ROLE_ID` / `isOperator` and `DISCORD_SERVER_DEV_ROLE_ID` / `isServerDev`) with distinct UI badges (`Operator` vs `Server Dev`), sharing admin privileges via `isAdmin()`.

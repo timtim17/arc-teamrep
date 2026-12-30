@@ -1,46 +1,57 @@
 import type { APIRoute } from 'astro';
 import { logAuditEvent } from '../../../../lib/audit';
 import { requireSession } from '../../../../lib/auth';
-import { getConfig } from '../../../../lib/config';
 import { getDiscordClient } from '../../../../lib/discord';
-import { errorResponse, jsonResponse } from '../../../../lib/errors';
-import { isOperator, isServerDev } from '../../../../lib/roles';
-import { setSessionCookie } from '../../../../lib/session';
+import { errorResponse, ForbiddenError, jsonResponse } from '../../../../lib/errors';
+import { syncUserDiscordRoles } from '../../../../lib/roles';
 import { getDataStore } from '../../../../lib/store';
 
-export const POST: APIRoute = async ({ locals, cookies }) => {
+export const POST: APIRoute = async ({ locals }) => {
   try {
     const session = requireSession(locals);
     const store = getDataStore();
     const discord = getDiscordClient();
-    const config = getConfig();
 
-    await discord.removeRole(session.userId, config.discordPocRoleId);
+    const memberships = await store.listMembershipsByUser(session.userId);
+    const pocMemberships = memberships.filter((membership) => membership.isPOC);
+    const keptTeamIds = pocMemberships
+      .filter((membership) => membership.isTeamRep)
+      .map((membership) => membership.teamId);
+    const removable = pocMemberships.filter((membership) => !membership.isTeamRep);
 
-    const assignments = await store.listPOCAssignmentsByUser(session.userId);
-    for (const assignment of assignments) {
-      await store.removePOCAssignment(assignment.teamId, session.userId);
+    if (pocMemberships.length > 0 && removable.length === 0) {
+      throw new ForbiddenError(
+        'Team Reps are also POCs for their team and cannot remove their own POC membership while they remain Team Rep',
+      );
     }
 
-    const updatedRoles = session.roles.filter((r) => r !== config.discordPocRoleId);
-    await setSessionCookie(cookies, {
-      userId: session.userId,
-      username: session.username,
-      avatar: session.avatar,
-      roles: updatedRoles,
-      isOperator: isOperator(updatedRoles),
-      isServerDev: isServerDev(updatedRoles),
-    });
+    const removedFromTeams: string[] = [];
+    for (const membership of removable) {
+      await store.removePOCMembership(membership.teamId, session.userId);
+      removedFromTeams.push(membership.teamId);
+    }
+
+    const sync = await syncUserDiscordRoles(discord, store, session.userId);
+    if (!sync.ok) {
+      logAuditEvent({
+        eventType: 'DISCORD_SYNC_FAILED',
+        actorUserId: session.userId,
+        targetUserId: session.userId,
+        reason: sync.error,
+      });
+    }
 
     logAuditEvent({
       eventType: 'POC_SELF_REMOVED',
       actorUserId: session.userId,
-      details: { removedFromTeams: assignments.map((a) => a.teamId) },
+      details: { removedFromTeams, keptTeamIds },
     });
 
     return jsonResponse({
       ok: true,
-      removedFromTeams: assignments.map((a) => a.teamId),
+      removedFromTeams,
+      keptTeamIds,
+      sync,
     });
   } catch (err) {
     return errorResponse(err);

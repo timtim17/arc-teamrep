@@ -7,17 +7,33 @@ export interface Team {
   createdAt: string; // ISO timestamp
   discordGuildId: string; // Discord server ID
   createdBy: string; // Discord user ID of creator
-  teamRepUserId?: string; // Non-authoritative shortcut for listing a rep's teams on /
+  teamRepUserId?: string | null; // Conditional-write guard for the current Team Rep (membership is source of truth)
 }
 
-export interface POCAssignment {
+/**
+ * Per-(teamId, userId) membership record. DynamoDB is the source of truth for
+ * Team Rep and POC membership; Discord roles are a projection of these records.
+ */
+export interface TeamMembership {
   pk: string; // "TEAM#${teamId}"
-  sk: string; // "POC#${userId}"
+  sk: string; // "MEMBER#${userId}"
   teamId: string; // Team ID
-  userId: string; // Discord user ID of POC
+  userId: string; // Discord user ID
   username?: string; // Cached display username (non-authoritative)
-  addedBy: string; // Discord user ID who added this POC (Team Rep)
+  isTeamRep: boolean; // Team Rep for this team
+  isPOC: boolean; // Point of Contact for this team (always true when isTeamRep is true)
+  addedBy: string; // Discord user ID who added this membership
   addedAt: string; // ISO timestamp
+  updatedAt: string; // ISO timestamp
+}
+
+export interface TeamMembershipInput {
+  teamId: string;
+  userId: string;
+  username?: string;
+  addedBy: string;
+  addedAt?: string;
+  updatedAt?: string;
 }
 
 export interface PendingTransfer {
@@ -56,12 +72,22 @@ export interface TeamRoleStatus {
   isServerDev?: boolean;
   isTeamRep: boolean;
   isPOC: boolean;
+  hasTeamRep: boolean;
   canAcquireTeamRep: boolean;
   canManagePOCs: boolean;
   canTransferTeamRep: boolean;
   assignedTeamPOC: boolean;
-  pocs: POCAssignment[];
-  pendingTransfer: Pick<PendingTransfer, 'fromUserId' | 'toUserId' | 'token' | 'expiresAt'> | null;
+  pocs: TeamMembership[];
+  pendingTransfer: Pick<PendingTransfer, 'fromUserId' | 'toUserId' | 'expiresAt'> | null;
+}
+
+export interface DiscordSyncResult {
+  userId: string;
+  ok: boolean;
+  addedRoles: string[];
+  removedRoles: string[];
+  error?: string;
+  retryable?: boolean;
 }
 
 export interface AuditEvent {
@@ -74,10 +100,15 @@ export interface AuditEvent {
     | 'POC_REMOVED'
     | 'POC_SELF_REMOVED'
     | 'AUTH_LOGIN'
-    | 'AUTH_LOGOUT';
+    | 'AUTH_LOGOUT'
+    | 'TEAM_REP_CONFLICT'
+    | 'TEAM_REP_REMOVED'
+    | 'DISCORD_SYNC_FAILED';
   actorUserId: string;
   teamId?: string;
   targetUserId?: string;
+  existingRepUserId?: string;
+  reason?: string;
   details?: Record<string, unknown>;
   timestamp: string;
 }

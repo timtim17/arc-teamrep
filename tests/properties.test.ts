@@ -1,13 +1,13 @@
 import * as fc from 'fast-check';
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { getConfig } from '../src/lib/config';
 import { generateId, generateTeamKey } from '../src/lib/crypto';
 import { MockDiscordClient } from '../src/lib/discord';
 import { ForbiddenError } from '../src/lib/errors';
 import {
   assertPOCBelongsToTeam,
-  executeAtomicTeamRepTransfer,
   getTeamRoleStatus,
+  syncUsersDiscordRoles,
 } from '../src/lib/roles';
 import { MemoryDataStore } from '../src/lib/store';
 import type { Team, UserSession } from '../src/lib/types';
@@ -40,49 +40,76 @@ describe('Correctness Properties (from design.md)', () => {
     );
   });
 
-  it('Property 2: Atomic Role Transfer succeeds cleanly and grants POC to incoming rep', async () => {
+  it('Property 2: Conditional Role Transfer updates membership and projects Discord roles', async () => {
     const config = getConfig();
+    const store = new MemoryDataStore();
     const discord = new MockDiscordClient();
+    const team = makeTeam();
+    await store.createTeam(team);
     discord.seedMember({
       userId: 'old-rep',
       username: 'old_rep',
       roles: [config.discordTeamRepRoleId, config.discordPocRoleId],
     });
-    discord.seedMember({
+    discord.seedMember({ userId: 'new-rep', username: 'new_rep', roles: [] });
+
+    await store.acquireTeamRep({
+      teamId: team.id,
+      userId: 'old-rep',
+      username: 'old_rep',
+      addedBy: 'old-rep',
+    });
+    await store.transferTeamRep(team.id, 'old-rep', {
+      teamId: team.id,
       userId: 'new-rep',
       username: 'new_rep',
-      roles: [],
+      addedBy: 'new-rep',
     });
-
-    await executeAtomicTeamRepTransfer(discord, 'old-rep', 'new-rep', {
-      removePOCFromOutgoing: true,
-    });
+    await syncUsersDiscordRoles(discord, store, ['old-rep', 'new-rep']);
 
     const oldMember = await discord.getMemberById('old-rep');
     const newMember = await discord.getMemberById('new-rep');
     expect(oldMember?.roles).not.toContain(config.discordTeamRepRoleId);
-    expect(oldMember?.roles).not.toContain(config.discordPocRoleId);
+    expect(oldMember?.roles).toContain(config.discordPocRoleId);
     expect(newMember?.roles).toContain(config.discordTeamRepRoleId);
     expect(newMember?.roles).toContain(config.discordPocRoleId);
+    expect((await store.getTeamById(team.id))?.teamRepUserId).toBe('new-rep');
   });
 
-  it('Property 2: Atomic Role Transfer keeps POC role on outgoing rep if assigned as POC elsewhere', async () => {
+  it('Property 2: Conditional Role Transfer keeps POC membership on the outgoing rep', async () => {
     const config = getConfig();
+    const store = new MemoryDataStore();
     const discord = new MockDiscordClient();
+    const teamA = makeTeam('Team A');
+    const teamB = makeTeam('Team B');
+    await store.createTeam(teamA);
+    await store.createTeam(teamB);
     discord.seedMember({
       userId: 'old-rep',
       username: 'old_rep',
       roles: [config.discordTeamRepRoleId, config.discordPocRoleId],
     });
-    discord.seedMember({
+    discord.seedMember({ userId: 'new-rep', username: 'new_rep', roles: [] });
+
+    await store.acquireTeamRep({
+      teamId: teamA.id,
+      userId: 'old-rep',
+      username: 'old_rep',
+      addedBy: 'old-rep',
+    });
+    await store.addPOCMembership({
+      teamId: teamB.id,
+      userId: 'old-rep',
+      username: 'old_rep',
+      addedBy: 'rep-b',
+    });
+    await store.transferTeamRep(teamA.id, 'old-rep', {
+      teamId: teamA.id,
       userId: 'new-rep',
       username: 'new_rep',
-      roles: [],
+      addedBy: 'new-rep',
     });
-
-    await executeAtomicTeamRepTransfer(discord, 'old-rep', 'new-rep', {
-      removePOCFromOutgoing: false,
-    });
+    await syncUsersDiscordRoles(discord, store, ['old-rep', 'new-rep']);
 
     const oldMember = await discord.getMemberById('old-rep');
     const newMember = await discord.getMemberById('new-rep');
@@ -92,67 +119,62 @@ describe('Correctness Properties (from design.md)', () => {
     expect(newMember?.roles).toContain(config.discordPocRoleId);
   });
 
-  it('Property 2: Atomic Role Transfer rolls back if adding role to new user fails', async () => {
-    const config = getConfig();
-    const discord = new MockDiscordClient();
-    discord.seedMember({
-      userId: 'old-rep',
-      username: 'old_rep',
-      roles: [config.discordTeamRepRoleId],
-    });
-    discord.seedMember({
-      userId: 'new-rep',
-      username: 'new_rep',
-      roles: [],
-    });
-
-    const originalAddRole = discord.addRole.bind(discord);
-    spyOn(discord, 'addRole').mockImplementationOnce(async () => {
-      throw new Error('Discord API failure on addRole');
-    });
-    spyOn(discord, 'addRole').mockImplementationOnce(originalAddRole);
-
-    await expect(executeAtomicTeamRepTransfer(discord, 'old-rep', 'new-rep')).rejects.toThrow(
-      'Discord API failure on addRole',
-    );
-
-    const oldMember = await discord.getMemberById('old-rep');
-    const newMember = await discord.getMemberById('new-rep');
-    expect(oldMember?.roles).toContain(config.discordTeamRepRoleId);
-    expect(newMember?.roles).not.toContain(config.discordTeamRepRoleId);
-  });
-
-  it('Property 3: Role Verification Consistency matches Discord roles (60 iterations)', async () => {
+  it('Property 3: Role Verification Consistency uses DynamoDB membership (60 iterations)', async () => {
     const config = getConfig();
     const rolePool = [
       config.discordOperatorRoleId,
+      config.discordServerDevRoleId,
       config.discordTeamRepRoleId,
       config.discordPocRoleId,
       'other-role-1',
     ];
 
     await fc.assert(
-      fc.asyncProperty(fc.uniqueArray(fc.constantFrom(...rolePool)), async (roles) => {
-        const store = new MemoryDataStore();
-        const discord = new MockDiscordClient();
-        const team = makeTeam();
-        await store.createTeam(team);
+      fc.asyncProperty(
+        fc.uniqueArray(fc.constantFrom(...rolePool)),
+        fc.boolean(),
+        fc.boolean(),
+        async (roles, isTeamRep, isPOC) => {
+          const store = new MemoryDataStore();
+          const discord = new MockDiscordClient();
+          const team = makeTeam();
+          await store.createTeam(team);
 
-        discord.seedMember({ userId: 'u-1', username: 'user1', roles });
-        const session: UserSession = {
-          userId: 'u-1',
-          username: 'user1',
-          roles: [], // intentionally stale to verify Discord is source of truth
-          isOperator: false,
-          exp: Math.floor(Date.now() / 1000) + 3600,
-        };
+          if (isTeamRep) {
+            await store.acquireTeamRep({
+              teamId: team.id,
+              userId: 'u-1',
+              username: 'user1',
+              addedBy: 'u-1',
+            });
+          } else if (isPOC) {
+            await store.addPOCMembership({
+              teamId: team.id,
+              userId: 'u-1',
+              username: 'user1',
+              addedBy: 'rep-1',
+            });
+          }
 
-        const status = await getTeamRoleStatus(team, session, discord, store);
-        expect(status.isOperator).toBe(roles.includes(config.discordOperatorRoleId));
-        expect(status.isTeamRep).toBe(roles.includes(config.discordTeamRepRoleId));
-        expect(status.isPOC).toBe(roles.includes(config.discordPocRoleId));
-        expect(status.canAcquireTeamRep).toBe(!roles.includes(config.discordTeamRepRoleId));
-      }),
+          discord.seedMember({ userId: 'u-1', username: 'user1', roles });
+          const session: UserSession = {
+            userId: 'u-1',
+            username: 'user1',
+            roles: [], // intentionally stale; authorization must use DB + live Discord admin roles
+            isOperator: false,
+            exp: Math.floor(Date.now() / 1000) + 3600,
+          };
+
+          const status = await getTeamRoleStatus(team, session, discord, store);
+          expect(status.isOperator).toBe(roles.includes(config.discordOperatorRoleId));
+          expect(status.isServerDev).toBe(roles.includes(config.discordServerDevRoleId));
+          // Discord Team Rep/POC roles alone must never grant team-scoped status.
+          expect(status.isTeamRep).toBe(isTeamRep);
+          expect(status.isPOC).toBe(isTeamRep || isPOC);
+          expect(status.hasTeamRep).toBe(isTeamRep);
+          expect(status.canAcquireTeamRep).toBe(!isTeamRep);
+        },
+      ),
       { numRuns: 60 },
     );
   });
@@ -164,13 +186,11 @@ describe('Correctness Properties (from design.md)', () => {
     await store.createTeam(teamA);
     await store.createTeam(teamB);
 
-    await store.addPOCAssignment({
-      pk: `TEAM#${teamA.id}`,
-      sk: 'POC#poc-1',
+    await store.addPOCMembership({
       teamId: teamA.id,
       userId: 'poc-1',
+      username: 'poc_one',
       addedBy: 'rep-a',
-      addedAt: new Date().toISOString(),
     });
 
     await expect(assertPOCBelongsToTeam(store, teamA.id, 'poc-1')).resolves.toBeUndefined();
