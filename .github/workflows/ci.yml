@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Typecheck, unit tests, build, synth
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit and property tests
+        run: bun test
+
+      - name: Build frontend
+        run: bun run build
+
+      - name: Synthesize CDK stack
+        run: bun run synth
+
+  e2e:
+    name: Playwright E2E (mock mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright browser
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: bun run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            packages/frontend/playwright-report
+            packages/frontend/test-results
+          retention-days: 7
+
+  emulator:
+    name: DynamoDB emulator integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build AWS Emulator image
+        run: docker build -f Dockerfile.aws-emulator -t aws-emulator .
+
+      - name: Start AWS Emulator
+        run: |
+          mkdir -p "$RUNNER_TEMP/emulator"
+          chmod 777 "$RUNNER_TEMP/emulator"
+          docker run -d --rm --name arc-aws-emulator \
+            --memory=2g --memory-swap=2g \
+            -p 127.0.0.1:9297:9297 \
+            -e HOME=/home/emulator \
+            -v "$RUNNER_TEMP/emulator:/home/emulator/.aws/emulator" \
+            aws-emulator
+
+      - name: Wait for emulator TLS material
+        run: |
+          for _ in $(seq 1 60); do
+            if [ -f "$RUNNER_TEMP/emulator/9297/ca.pem" ] && \
+               [ -f "$RUNNER_TEMP/emulator/9297/emulator_credentials" ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Emulator did not produce TLS material in time"
+          docker logs arc-aws-emulator
+          exit 1
+
+      - name: Run emulator integration tests
+        env:
+          AWS_ENDPOINT_URL: https://127.0.0.1:9297
+          AWS_REGION: us-east-1
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/emulator/9297/ca.pem
+          AWS_SHARED_CREDENTIALS_FILE: ${{ runner.temp }}/emulator/9297/emulator_credentials
+        run: bun run test:emulator
+
+      - name: Stop AWS Emulator
+        if: always()
+        run: docker rm -f arc-aws-emulator || true

@@ -121,3 +121,64 @@ Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainNa
 9. **Security headers**: confirm responses include `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and HSTS on both SPA HTML and `/api/*`.
 
 10. **Audit logs**: check the `/aws/lambda/arc-team-manager-prod-api` log group for structured `level: "AUDIT"` entries and no secret values.
+
+## 5. GitHub Actions Continuous Deployment
+
+`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs on pushes to `main` (and manually) and deploys to production only after approval through the protected GitHub `production` environment.
+
+The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS access keys are stored in GitHub. This is a one-time AWS setup per account.
+
+1. Create the GitHub OIDC identity provider in account `267253737119` if it does not already exist:
+
+   ```bash
+   aws iam list-open-id-connect-providers
+   aws iam create-open-id-connect-provider \
+     --url https://token.actions.githubusercontent.com \
+     --client-id-list sts.amazonaws.com
+   ```
+
+2. Create a deploy role that only trusts this repository's `production` environment. Replace `OWNER/REPO` with the GitHub repository full name:
+
+   ```bash
+   cat > trust-policy.json <<'JSON'
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": {
+           "Federated": "arn:aws:iam::267253737119:oidc-provider/token.actions.githubusercontent.com"
+         },
+         "Action": "sts:AssumeRoleWithWebIdentity",
+         "Condition": {
+           "StringEquals": {
+             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+             "token.actions.githubusercontent.com:sub": "repo:OWNER/REPO:environment:production"
+           }
+         }
+       }
+     ]
+   }
+   JSON
+
+   aws iam create-role \
+     --role-name GitHubActionsArcTeamManagerDeploy \
+     --assume-role-policy-document file://trust-policy.json
+
+   # CDK needs broad permissions to manage CloudFormation, IAM, Lambda, DynamoDB, S3, CloudFront, and SSM.
+   aws iam attach-role-policy \
+     --role-name GitHubActionsArcTeamManagerDeploy \
+     --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
+
+   aws iam get-role \
+     --role-name GitHubActionsArcTeamManagerDeploy \
+     --query Role.Arn --output text
+
+   rm trust-policy.json
+   ```
+
+3. Add the role ARN as the GitHub repository secret `AWS_DEPLOY_ROLE_ARN` (Settings → Secrets and variables → Actions → New repository secret).
+
+4. Create the GitHub environment `production` (Settings → Environments → New environment) and add required reviewers. Optionally restrict deployment branches to `main`.
+
+Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. The workflow runs typecheck/tests/build/synth first, then assumes the role and runs `cdk deploy --require-approval never`; CDK approval is replaced by the GitHub environment approval gate.
