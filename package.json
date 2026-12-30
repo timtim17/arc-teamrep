@@ -15,11 +15,9 @@
     "astro": "astro",
     "test": "bun test",
     "test:watch": "bun test --watch",
+    "typecheck": "bun check && bun check -p packages/shared && bun check -p packages/backend && bun check -p packages/frontend && bun check -p packages/infra",
     "test:emulator": "bun test packages/backend/tests/emulator",
-    "seed": "bun run packages/backend/scripts/seed.ts",
-    "cdk": "cdk",
-    "cdk:synth": "cdk synth",
-    "cdk:diff": "cdk diff"
+    "seed": "bun run packages/backend/scripts/seed.ts"
   },
   "dependencies": {
     "@astrojs/preact": "^6.1.7",

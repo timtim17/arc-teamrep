@@ -1,6 +1,30 @@
 import * as cdk from 'aws-cdk-lib';
+import { ArcTeamManagerStack } from '../lib/arc-team-manager-stack';
 
-// Phase 2 scaffold package. Phase 3 replaces this with the frugal production stacks.
 const app = new cdk.App();
 
-void app;
+function contextOrEnv(key: string, envVar: string): string | undefined {
+  const contextValue = app.node.tryGetContext(key);
+  if (typeof contextValue === 'string' && contextValue.trim()) return contextValue.trim();
+  const envValue = process.env[envVar]?.trim();
+  return envValue || undefined;
+}
+
+const stage = contextOrEnv('stage', 'ARC_STAGE') ?? 'prod';
+const projectName = contextOrEnv('projectName', 'ARC_PROJECT_NAME') ?? 'arc-team-manager';
+const customDomain = contextOrEnv('customDomain', 'ARC_CUSTOM_DOMAIN');
+const certificateArn = contextOrEnv('certificateArn', 'ARC_CERTIFICATE_ARN');
+const publicAppUrl = contextOrEnv('publicAppUrl', 'ARC_PUBLIC_APP_URL');
+
+new ArcTeamManagerStack(app, `ArcTeamManager-${stage}`, {
+  env: {
+    account: process.env.CDK_DEFAULT_ACCOUNT,
+    region: 'us-east-2',
+  },
+  description: `ARC Discord Team Manager ${stage} infrastructure (frugal, us-east-2)`,
+  stage,
+  projectName,
+  customDomain,
+  certificateArn,
+  publicAppUrl,
+});

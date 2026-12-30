@@ -1,7 +1,10 @@
-import { handle } from 'hono/aws-lambda';
+import { handle } from '@hono/aws-lambda';
 import { app } from './app';
-import { assertProductionConfig } from './lib/config';
+import { ensureRuntimeConfig } from './lib/runtime';
 
-assertProductionConfig();
+const appHandler = handle(app);
 
-export const handler = handle(app);
+export const handler: typeof appHandler = async (event, lambdaContext) => {
+  await ensureRuntimeConfig();
+  return appHandler(event, lambdaContext);
+};
