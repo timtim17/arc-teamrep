@@ -1,43 +1,43 @@
-# Astro Starter Kit: Minimal
+# ARC Discord Team Manager
 
-```sh
-bun create astro@latest -- --template minimal
+Manage team-scoped Team Rep and Point of Contact roles for the ARC Robotics Discord server. DynamoDB is the source of truth for team membership; Discord roles are an idempotent projection of that membership.
+
+## Stack
+
+- `packages/shared` — shared TypeScript types and Zod schemas.
+- `packages/backend` — Hono API with a Lambda handler (`src/lambda.ts`), local Node server (`src/index.ts`), DynamoDB/memory stores, and tests.
+- `packages/frontend` — Preact + `wouter-preact` SPA served as static assets. Uses Bun's native HTML-import dev server and bundler (no Vite, no Astro).
+- `packages/infra` — AWS CDK stack in `us-east-2`: private S3 SPA bucket, CloudFront (OAC), IAM-auth Lambda Function URL, provisioned DynamoDB tables, and SSM Parameter Store secrets.
+
+## Local development
+
+Use mock mode so local testing never touches the production Discord guild:
+
+```bash
+bun install
+DATA_STORE_MODE=memory DISCORD_API_MODE=mock bun run dev
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+Open <http://localhost:4321> and use `/auth/mock` to sign in as a mock user.
 
-## 🚀 Project Structure
+Standalone servers are also available:
 
-Inside of your Astro project, you'll see the following folders and files:
-
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
+```bash
+bun run --filter @arc-team-manager/backend dev   # :3000
+bun run --filter @arc-team-manager/frontend dev  # :4321, proxies /api to :3000
 ```
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+## Checks
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+```bash
+bun test
+bun run typecheck
+bun run build
+bun run synth
+```
 
-Any static assets, like images, can be placed in the `public/` directory.
+Emulator integration tests run when `DYNAMODB_ENDPOINT` or `AWS_ENDPOINT_URL` is set; see `.kiro/specs/discord-team-role-manager/handoff.md` for the AWS Emulator container recipe.
 
-## 🧞 Commands
+## Deployment
 
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `bun install`             | Installs dependencies                            |
-| `bun dev`             | Starts local dev server at `localhost:4321`      |
-| `bun build`           | Build your production site to `./dist/`          |
-| `bun preview`         | Preview your build locally, before deploying     |
-| `bun astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `bun astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+See [DEPLOY.md](DEPLOY.md) for creating the SSM `SecureString` parameters, deploying with CDK, and the post-deploy verification checklist.

@@ -27,7 +27,6 @@ function getEnv(name: string, fallback = ''): string {
 }
 
 export function getConfig(): AppConfig {
-  // Vite dev server stays on the existing localhost:4321 URL and proxies /api to :3000.
   const appUrl = getEnv('PUBLIC_APP_URL', 'http://localhost:4321');
   const isProd = process.env.NODE_ENV === 'production' || getEnv('STAGE') === 'prod';
 

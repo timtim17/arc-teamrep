@@ -1,0 +1,123 @@
+# Deployment Notes
+
+The production environment is a single stack, `ArcTeamManager-prod`, deployed to `us-east-2`. It contains:
+
+- CloudFront distribution serving the SPA from a private S3 bucket and `/api/*` from an IAM-authenticated Lambda Function URL via OAC.
+- `NodejsFunction` (`nodejs26.x`, Arm64, 512 MB) with DynamoDB tables in provisioned mode (5 RCU / 5 WCU total, including GSIs).
+- SSM Parameter Store standard `SecureString` parameters (AWS-managed `alias/aws/ssm` key) for Discord credentials and signing secrets. The Lambda receives only parameter names and reads/decrypts values at runtime with caching.
+- An SSM `String` parameter, `/arc-team-manager/prod/public-app-url`, created by CDK for the configured public/OAuth redirect base URL.
+
+## 1. Prerequisites
+
+- Bun 1.5+ and Node 22+.
+- AWS CLI credentials with permission to deploy the stack in account `267253737119` (or the target account) and region `us-east-2`.
+- CDK bootstrapped in the target account/region (`cdk bootstrap aws://<account>/us-east-2`) if not already done.
+- Discord application OAuth redirect URI set to `<PUBLIC_APP_URL>/api/auth/discord/callback` (for the production custom domain, `https://teamrep.arc-r.org/api/auth/discord/callback`).
+- Discord bot has `Manage Roles` and its role is above the `Team Rep` and `POC` roles.
+
+## 2. Create SSM SecureString Parameters
+
+Create these parameters in `us-east-2` as `SecureString` values using the AWS-managed key (`alias/aws/ssm`, the default) and standard tier. Use the exact names below; CDK passes these names to the Lambda and grants `ssm:GetParameter` only on them.
+
+| Parameter name | Value |
+| --- | --- |
+| `/arc-team-manager/prod/discord/client-id` | Discord application/client ID |
+| `/arc-team-manager/prod/discord/client-secret` | Discord OAuth client secret |
+| `/arc-team-manager/prod/discord/bot-token` | Discord bot token |
+| `/arc-team-manager/prod/discord/guild-id` | Production Discord guild ID |
+| `/arc-team-manager/prod/discord/operator-role-id` | Operator role ID |
+| `/arc-team-manager/prod/discord/server-dev-role-id` | Server Dev role ID |
+| `/arc-team-manager/prod/discord/team-rep-role-id` | Team Rep role ID |
+| `/arc-team-manager/prod/discord/poc-role-id` | POC role ID |
+| `/arc-team-manager/prod/jwt-secret` | Random secret, at least 32 characters |
+| `/arc-team-manager/prod/csrf-secret` | Random secret, at least 32 characters |
+
+Example AWS CLI commands (`--region us-east-2` on every command):
+
+```bash
+aws ssm put-parameter --region us-east-2 \
+  --name /arc-team-manager/prod/discord/client-id \
+  --type SecureString --value '<value>'
+
+# Repeat for every parameter in the table above.
+# To rotate an existing value, add --overwrite.
+```
+
+The public URL parameter `/arc-team-manager/prod/public-app-url` is a plain `String` parameter managed by CDK; do **not** create it manually. CDK sets it to `https://<custom-domain>` when `ARC_CUSTOM_DOMAIN` is configured, or to the CloudFront distribution domain otherwise. Override it explicitly with `ARC_PUBLIC_APP_URL` if needed. The Lambda derives `DISCORD_REDIRECT_URI` as `<PUBLIC_APP_URL>/api/auth/discord/callback`.
+
+## 3. Build and Deploy
+
+CDK defaults (`packages/infra/cdk.json` and `bin/app.ts`):
+
+- `stage`: `prod`
+- `projectName`: `arc-team-manager`
+- `customDomain`: `teamrep.arc-r.org`
+- `certificateArn`: existing ACM certificate ARN in `us-east-1`
+
+These can be overridden with context (`-c customDomain=... -c certificateArn=...`) or environment variables `ARC_STAGE`, `ARC_PROJECT_NAME`, `ARC_CUSTOM_DOMAIN`, `ARC_CERTIFICATE_ARN`, and `ARC_PUBLIC_APP_URL`. `customDomain` and `certificateArn` must be provided together; the ACM certificate must be in `us-east-1`.
+
+Build the SPA before deploying (the stack uploads `packages/frontend/dist` with `BucketDeployment` and invalidates CloudFront):
+
+```bash
+bun install
+bun run typecheck
+bun run build
+bun run synth
+```
+
+Optional: review the diff before deploying:
+
+```bash
+bun run --filter @arc-team-manager/infra diff
+```
+
+Deploy only after approval:
+
+```bash
+bun run --filter @arc-team-manager/infra cdk deploy
+```
+
+Deployment creates/updates the DynamoDB tables, Lambda function, Function URL, CloudFront distribution, S3 bucket, security headers policy, SPA rewrite CloudFront Function, SSM public URL parameter, and CloudFront invalidation. DynamoDB tables are retained on stack deletion.
+
+Note: if the DynamoDB tables already exist in AWS with different definitions, stop and review before changing them.
+
+## 4. Post-Deploy Verification Checklist
+
+Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainName` stack output):
+
+1. **SPA load and direct route**: open `/` and directly load `/teams/<some-key>`. The SPA should load both times (CloudFront Function rewrites extensionless paths to `/index.html`), with no CloudFront error page.
+2. **Health**: `GET https://<domain>/api/health` returns `200` JSON with `status: "ok"`.
+3. **Login**: sign in with Discord and confirm the session loads your username and role badges. If mock mode is somehow enabled in production, fail the check—production must have `DISCORD_API_MODE=live`.
+4. **POST**: as an Operator, create a team in the UI (or create/claim via the app). Confirm `200`/`201` and that the new team appears. Mutating requests include the CSRF token and `x-amz-content-sha256`.
+5. **DELETE**: as a Team Rep or Operator, add a POC and then remove a POC from a team you manage. Confirm the delete succeeds and the list refreshes. Only add/remove roles on your own account unless you have explicit approval for another account.
+6. **Real 403 returns JSON**: make a mutating request without the CSRF token, for example:
+
+   ```bash
+   curl -i -X POST https://<domain>/api/auth/logout
+   ```
+
+   Expect HTTP `403` with `Content-Type: application/json` and a body containing `{"error":"Invalid or missing CSRF token","code":"CSRF_INVALID"}`. This confirms the API error is not replaced by a CloudFront HTML error page.
+
+7. **Real 404 returns JSON**:
+
+   ```bash
+   curl -i https://<domain>/api/does-not-exist
+   ```
+
+   Expect HTTP `404` with `Content-Type: application/json` and a body containing `{"error":"Resource not found","code":"NOT_FOUND"}`.
+
+8. **Raw Function URL rejects unauthenticated requests**:
+
+   ```bash
+   FUNCTION_URL=$(aws cloudformation describe-stacks \
+     --stack-name ArcTeamManager-prod --region us-east-2 \
+     --query "Stacks[0].Outputs[?OutputKey=='ApiFunctionUrl'].OutputValue" \
+     --output text)
+   curl -i "${FUNCTION_URL}api/health"
+   ```
+
+   Because the Function URL uses `AWS_IAM` auth, direct unauthenticated requests should return HTTP `403` (JSON/Forbidden) rather than the health payload. Requests through CloudFront should still succeed.
+
+9. **Security headers**: confirm responses include `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and HSTS on both SPA HTML and `/api/*`.
+
+10. **Audit logs**: check the `/aws/lambda/arc-team-manager-prod-api` log group for structured `level: "AUDIT"` entries and no secret values.

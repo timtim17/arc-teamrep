@@ -10,32 +10,17 @@
   },
   "scripts": {
     "dev": "bun --hot scripts/dev.ts",
-    "build": "bun check && astro build",
-    "preview": "astro preview",
-    "astro": "astro",
+    "build": "bun run --filter @arc-team-manager/frontend build",
+    "preview": "bun run --filter @arc-team-manager/frontend preview",
     "test": "bun test",
     "test:watch": "bun test --watch",
     "typecheck": "bun check && bun check -p packages/shared && bun check -p packages/backend && bun check -p packages/frontend && bun check -p packages/infra",
     "test:emulator": "bun test packages/backend/tests/emulator",
-    "seed": "bun run packages/backend/scripts/seed.ts"
-  },
-  "dependencies": {
-    "@astrojs/preact": "^6.1.7",
-    "@aws-sdk/client-dynamodb": "^3.1197.0",
-    "@aws-sdk/lib-dynamodb": "^3.1197.0",
-    "@discordjs/rest": "^2.6.3",
-    "astro": "^7.5.2",
-    "discord-api-types": "^0.38.65",
-    "jose": "^6.3.1",
-    "preact": "^11.3.0",
-    "zod": "^4.6.7"
+    "seed": "bun run packages/backend/scripts/seed.ts",
+    "synth": "bun run --filter @arc-team-manager/infra synth"
   },
   "devDependencies": {
-    "@astrojs/node": "^11.2.2",
     "@types/bun": "^1.5.0",
-    "@types/node": "^26.6.12",
-    "aws-cdk": "^2.1152.0",
-    "aws-cdk-lib": "^2.279.0",
-    "constructs": "^10.8.1"
+    "@types/node": "^26.6.12"
   }
 }
