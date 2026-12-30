@@ -154,16 +154,6 @@ export interface TransferInviteInfo {
   fromUserId: string;
 }
 
-export interface TeamListItem extends Team {
-  url: string;
-  path: string;
-  pocCount: number;
-}
-
-export interface ApiErrorBody {
-  error: string;
-  code: string;
-}
 
 // ── Request schemas ──────────────────────────────────────────────────────────
 

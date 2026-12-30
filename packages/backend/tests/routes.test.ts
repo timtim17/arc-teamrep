@@ -1,4 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import {
+  activeTransferResponseSchema,
+  apiErrorSchema,
+  createTeamResponseSchema,
+  healthResponseSchema,
+  sessionResponseSchema,
+  teamListResponseSchema,
+  teamRoleStatusSchema,
+  transferInitiationResponseSchema,
+  transferInviteResponseSchema,
+} from '@arc-team-manager/shared';
 import { app } from '../src/app';
 import { assertProductionConfig, getConfig } from '../src/lib/config';
 import { MockDiscordClient } from '../src/lib/discord';
@@ -112,14 +123,12 @@ beforeEach(() => {
 });
 
 async function createTeam(client: TestClient, name = 'Route Test Team') {
-  const { res, data } = await client.json<{
-    team: { id: string; key: string; name: string; url: string; path: string };
-  }>('/api/teams', {
+  const { res, data } = await client.json('/api/teams', {
     method: 'POST',
     body: JSON.stringify({ name }),
   });
   expect(res.status).toBe(201);
-  return data.team;
+  return createTeamResponseSchema.parse(data).team;
 }
 
 describe('Hono routes via app.request()', () => {
@@ -129,7 +138,7 @@ describe('Hono routes via app.request()', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
-    const data = (await res.json()) as Record<string, unknown>;
+    const data = healthResponseSchema.parse(await res.json());
     expect(data.status).toBe('ok');
     expect(data.dataStoreMode).toBe('memory');
     expect(data.discordApiMode).toBe('mock');
@@ -163,22 +172,18 @@ describe('Hono routes via app.request()', () => {
     expect(sessionCookie).toContain('SameSite=Lax');
     expect(sessionCookie).toContain('Path=/');
 
-    const { data: session } = await client.json<{
-      authenticated: boolean;
-      user: { userId: string; username: string; isOperator: boolean; repTeams: unknown[] };
-      csrfToken: string;
-    }>('/api/auth/session');
+    const { data: rawSession } = await client.json('/api/auth/session');
+    const session = sessionResponseSchema.parse(rawSession);
     expect(session.authenticated).toBe(true);
-    expect(session.user.userId).toBe(OPERATOR_ID);
-    expect(session.user.isOperator).toBe(true);
-    expect(session.user.repTeams).toEqual([]);
+    expect(session.user?.userId).toBe(OPERATOR_ID);
+    expect(session.user?.isOperator).toBe(true);
+    expect(session.user?.repTeams).toEqual([]);
     expect(session.csrfToken.length).toBeGreaterThan(0);
 
     const logout = await client.request('/api/auth/logout', { method: 'POST' });
     expect(logout.status).toBe(200);
-    const { data: afterLogout } = await client.json<{ authenticated: boolean; user: null }>(
-      '/api/auth/session',
-    );
+    const { data: rawAfterLogout } = await client.json('/api/auth/session');
+    const afterLogout = sessionResponseSchema.parse(rawAfterLogout);
     expect(afterLogout.authenticated).toBe(false);
     expect(afterLogout.user).toBeNull();
   });
@@ -190,27 +195,26 @@ describe('Hono routes via app.request()', () => {
     expect(team.name).toBe('Operator Team');
     expect(team.key).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
-    const { res: listRes, data: list } = await operator.json<{
-      teams: Array<{ id: string; pocCount: number }>;
-    }>('/api/teams');
+    const { res: listRes, data: rawList } = await operator.json('/api/teams');
+    const list = teamListResponseSchema.parse(rawList);
     expect(listRes.status).toBe(200);
     expect(list.teams.find((t) => t.id === team.id)?.pocCount).toBe(0);
 
-    const { res: statusRes, data: status } = await operator.json<{
-      team: { name: string };
-      isOperator: boolean;
-    }>(`/api/teams/${team.key}`);
+    const { res: statusRes, data: rawStatus } = await operator.json(`/api/teams/${team.key}`);
+    const status = teamRoleStatusSchema.parse(rawStatus);
     expect(statusRes.status).toBe(200);
     expect(status.team.name).toBe('Operator Team');
     expect(status.isOperator).toBe(true);
 
-    const { res: notFoundRes, data: notFound } = await operator.json<{ code: string }>(
+    const { res: notFoundRes, data: rawNotFound } = await operator.json(
       '/api/teams/missing-team-key',
     );
+    const notFound = apiErrorSchema.parse(rawNotFound);
     expect(notFoundRes.status).toBe(404);
     expect(notFound.code).toBe('NOT_FOUND');
 
-    const { res: unknownRes, data: unknown } = await operator.json<{ code: string }>('/api/nope');
+    const { res: unknownRes, data: rawUnknown } = await operator.json('/api/nope');
+    const unknown = apiErrorSchema.parse(rawUnknown);
     expect(unknownRes.status).toBe(404);
     expect(unknown.code).toBe('NOT_FOUND');
 
@@ -224,6 +228,35 @@ describe('Hono routes via app.request()', () => {
 
     const unauthRes = await app.request('/api/teams');
     expect(unauthRes.status).toBe(401);
+  });
+
+  it('uses signed session roles for session bootstrap and DB-only checks for transfers', async () => {
+    const operator = new TestClient();
+    await operator.login(OPERATOR_ID);
+    const team = await createTeam(operator, 'No Discord Call Team');
+
+    const rep = new TestClient();
+    await rep.login(REP_ID);
+    await rep.request(`/api/teams/${team.key}/acquire`, { method: 'POST' });
+
+    const getMemberSpy = spyOn(discord, 'getMemberById').mockRejectedValue(
+      new Error('Discord should not be called'),
+    );
+
+    const { res: sessionRes, data: session } = await operator.json<{
+      authenticated: boolean;
+      user: { isOperator: boolean };
+    }>('/api/auth/session');
+    expect(sessionRes.status).toBe(200);
+    expect(session.authenticated).toBe(true);
+    expect(session.user.isOperator).toBe(true);
+
+    const { res: transferRes } = await rep.json(`/api/teams/${team.key}/transfer`, {
+      method: 'POST',
+    });
+    expect(transferRes.status).toBe(201);
+    expect(getMemberSpy).not.toHaveBeenCalled();
+    getMemberSpy.mockRestore();
   });
 
   it('revokes operator routes when the Discord admin role is removed', async () => {
@@ -307,36 +340,37 @@ describe('Hono routes via app.request()', () => {
     await rep.login(REP_ID);
     await rep.request(`/api/teams/${team.key}/acquire`, { method: 'POST' });
 
-    const { res: emptyRes, data: empty } = await rep.json<{ transfer: null }>(
+    const { res: emptyRes, data: rawEmpty } = await rep.json(
       `/api/teams/${team.key}/transfer`,
     );
+    const empty = activeTransferResponseSchema.parse(rawEmpty);
     expect(emptyRes.status).toBe(200);
     expect(empty.transfer).toBeNull();
 
-    const { res: initiateRes, data: initiated } = await rep.json<{
-      transfer: { token: string; transferUrl: string; transferPath: string };
-    }>(`/api/teams/${team.key}/transfer`, { method: 'POST' });
+    const { res: initiateRes, data: rawInitiated } = await rep.json(
+      `/api/teams/${team.key}/transfer`,
+      { method: 'POST' },
+    );
+    const initiated = transferInitiationResponseSchema.parse(rawInitiated);
     expect(initiateRes.status).toBe(201);
     expect(initiated.transfer.transferPath).toBe(`/transfer/${initiated.transfer.token}`);
     expect(initiated.transfer.transferUrl).toBe(
       `http://localhost:4321${initiated.transfer.transferPath}`,
     );
 
-    const { data: active } = await rep.json<{ transfer: { token: string } }>(
-      `/api/teams/${team.key}/transfer`,
-    );
-    expect(active.transfer.token).toBe(initiated.transfer.token);
+    const { data: rawActive } = await rep.json(`/api/teams/${team.key}/transfer`);
+    const active = activeTransferResponseSchema.parse(rawActive);
+    expect(active.transfer?.token).toBe(initiated.transfer.token);
 
     const student = new TestClient();
     await student.login(STUDENT_ID);
     const { res: nonRepLookupRes } = await student.json(`/api/teams/${team.key}/transfer`);
     expect(nonRepLookupRes.status).toBe(403);
 
-    const { res: inviteRes, data: invite } = await student.json<{
-      team: { key: string; name: string };
-      expiresAt: number;
-      fromUserId: string;
-    }>(`/api/transfer/${initiated.transfer.token}`);
+    const { res: inviteRes, data: rawInvite } = await student.json(
+      `/api/transfer/${initiated.transfer.token}`,
+    );
+    const invite = transferInviteResponseSchema.parse(rawInvite);
     expect(inviteRes.status).toBe(200);
     expect(invite.team.key).toBe(team.key);
     expect(invite.team.name).toBe('Transfer Flow Team');

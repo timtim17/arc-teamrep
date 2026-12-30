@@ -39,7 +39,6 @@
         "discord-api-types": "^0.38.65",
         "hono": "^4.10.7",
         "jose": "^6.3.1",
-        "zod": "^4.6.7",
       },
       "devDependencies": {
         "@types/node": "^26.6.12",
@@ -50,6 +49,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@arc-team-manager/shared": "workspace:*",
+        "@awesome.me/webawesome": "^3.16.0",
         "preact": "^11.3.0",
         "wouter-preact": "^3.13.0",
       },

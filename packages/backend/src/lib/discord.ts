@@ -45,6 +45,9 @@ function toDiscordMember(user: APIUser, roles: string[]): DiscordMember {
 }
 
 export class LiveDiscordClient implements DiscordClient {
+  private botRest: REST | null = null;
+  private botRestToken: string | null = null;
+
   constructor(private readonly restOptions: Partial<RESTOptions> = {}) {}
 
   private get config() {
@@ -52,7 +55,13 @@ export class LiveDiscordClient implements DiscordClient {
   }
 
   private getBotRest(): REST {
-    return new REST({ version: '10', ...this.restOptions }).setToken(this.config.discordBotToken);
+    const token = this.config.discordBotToken;
+    if (!this.botRest || this.botRestToken !== token) {
+      // Reuse one REST instance so @discordjs/rest can share per-route rate-limit buckets.
+      this.botRest = new REST({ version: '10', ...this.restOptions }).setToken(token);
+      this.botRestToken = token;
+    }
+    return this.botRest;
   }
 
   private getOAuthRest(accessToken: string): REST {

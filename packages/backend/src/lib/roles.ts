@@ -43,18 +43,12 @@ export interface TeamActor {
  * Team Rep/POC status comes ONLY from DynamoDB membership for that team.
  * Operator and Server Dev still come from Discord roles.
  */
-export async function getTeamActor(
-  team: Team,
+function buildTeamActor(
   session: UserSession,
-  discord: DiscordClient,
-  store: DataStore,
-): Promise<TeamActor> {
-  const membership = await store.getMembership(team.id, session.userId);
-  const member = await discord.getMemberById(session.userId);
-  const currentRoles = member?.roles ?? session.roles;
-  const operator = isOperator(currentRoles);
-  const serverDev = isServerDev(currentRoles);
-
+  membership: TeamMembership | null,
+  operator = false,
+  serverDev = false,
+): TeamActor {
   return {
     session,
     membership,
@@ -66,14 +60,26 @@ export async function getTeamActor(
   };
 }
 
-export async function requireTeamRepActor(
+export async function getTeamActor(
   team: Team,
   session: UserSession,
   discord: DiscordClient,
   store: DataStore,
+): Promise<TeamActor> {
+  const membership = await store.getMembership(team.id, session.userId);
+  const member = await discord.getMemberById(session.userId);
+  const currentRoles = member?.roles ?? session.roles;
+  return buildTeamActor(session, membership, isOperator(currentRoles), isServerDev(currentRoles));
+}
+
+export async function requireTeamRepActor(
+  team: Team,
+  session: UserSession,
+  store: DataStore,
   message = 'Only the Team Rep for this team can perform this action',
 ): Promise<TeamActor> {
-  const actor = await getTeamActor(team, session, discord, store);
+  const membership = await store.getMembership(team.id, session.userId);
+  const actor = buildTeamActor(session, membership);
   if (!actor.isTeamRep) {
     throw new ForbiddenError(message);
   }
@@ -86,8 +92,13 @@ export async function requireTeamManagerActor(
   discord: DiscordClient,
   store: DataStore,
 ): Promise<TeamActor> {
+  const membership = await store.getMembership(team.id, session.userId);
+  if (membership?.isTeamRep) {
+    return buildTeamActor(session, membership);
+  }
+
   const actor = await getTeamActor(team, session, discord, store);
-  if (!actor.isTeamRep && !actor.isAdmin) {
+  if (!actor.isAdmin) {
     throw new ForbiddenError(
       'Only the Team Rep for this team, an Operator, or a Server Dev can manage Points of Contact',
     );

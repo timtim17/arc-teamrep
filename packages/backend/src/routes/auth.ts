@@ -5,6 +5,7 @@ import { getConfig } from '../lib/config';
 import type { AppEnv } from '../lib/context';
 import { getDiscordClient } from '../lib/discord';
 import { ForbiddenError, ValidationError } from '../lib/errors';
+import { isOperator, isServerDev } from '../lib/roles';
 import {
   buildSessionFromMember,
   clearSessionCookie,
@@ -118,10 +119,9 @@ authRoutes.get('/session', async (c) => {
     return c.json(body);
   }
 
-  const discord = getDiscordClient();
   const store = getDataStore();
-  const member = await discord.getMemberById(session.userId);
-  const roles = member?.roles ?? session.roles;
+  // Display/session bootstrap only; server actions enforce live Discord admin roles.
+  const roles = session.roles;
   const memberships = await store.listMembershipsByUser(session.userId);
   const repTeamIds = memberships
     .filter((membership) => membership.isTeamRep)
@@ -139,6 +139,8 @@ authRoutes.get('/session', async (c) => {
   const user: SessionUser = {
     ...session,
     roles,
+    isOperator: isOperator(roles),
+    isServerDev: isServerDev(roles),
     isTeamRep: repTeamIds.length > 0,
     isPOC: pocTeamIds.length > 0,
     repTeamIds,

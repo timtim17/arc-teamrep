@@ -11,7 +11,8 @@
   "dependencies": {
     "@arc-team-manager/shared": "workspace:*",
     "preact": "^11.3.0",
-    "wouter-preact": "^3.13.0"
+    "wouter-preact": "^3.13.0",
+    "@awesome.me/webawesome": "^3.16.0"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

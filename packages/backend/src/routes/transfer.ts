@@ -1,12 +1,11 @@
 import { Hono } from 'hono';
 import { confirmTransferRequestSchema } from '@arc-team-manager/shared';
-import { logAuditEvent } from '../lib/audit';
 import { requireSession } from '../lib/auth';
 import type { AppEnv } from '../lib/context';
 import { getDiscordClient } from '../lib/discord';
 import { NotFoundError, ValidationError } from '../lib/errors';
-import { syncUsersDiscordRoles } from '../lib/roles';
 import { getDataStore } from '../lib/store';
+import { completePendingTransfer } from '../lib/transfers';
 import type { TransferInviteInfo } from '../lib/types';
 
 async function readJson(request: Request): Promise<unknown> {
@@ -31,44 +30,12 @@ transferRoutes.post('/confirm', async (c) => {
     throw new NotFoundError('This transfer link is invalid or has expired');
   }
 
-  if (pending.fromUserId === session.userId) {
-    throw new ValidationError('You are already the current Team Rep');
-  }
-
   const team = await store.getTeamById(pending.teamId);
   if (!team) {
     throw new NotFoundError('Team not found');
   }
 
-  // Conditional DB write: succeeds only if pending.fromUserId is still rep.
-  await store.transferTeamRep(team.id, pending.fromUserId, {
-    teamId: team.id,
-    userId: session.userId,
-    username: session.username,
-    addedBy: session.userId,
-  });
-  await store.deletePendingTransfer(team.id);
-
-  const syncResults = await syncUsersDiscordRoles(discord, store, [
-    pending.fromUserId,
-    session.userId,
-  ]);
-  for (const sync of syncResults.filter((result) => !result.ok)) {
-    logAuditEvent({
-      eventType: 'DISCORD_SYNC_FAILED',
-      actorUserId: session.userId,
-      teamId: team.id,
-      targetUserId: sync.userId,
-      reason: sync.error,
-    });
-  }
-
-  logAuditEvent({
-    eventType: 'TEAM_REP_TRANSFER_COMPLETED',
-    actorUserId: session.userId,
-    teamId: team.id,
-    targetUserId: pending.fromUserId,
-  });
+  const syncResults = await completePendingTransfer({ team, pending, session, store, discord });
 
   return c.json({
     ok: true,

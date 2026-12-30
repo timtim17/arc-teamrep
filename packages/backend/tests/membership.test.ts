@@ -65,9 +65,7 @@ describe('Team-scoped DynamoDB membership and Discord projection', () => {
     const actorA = await getTeamActor(teamA, session, discord, store);
     expect(actorA.isTeamRep).toBe(true);
 
-    await expect(requireTeamRepActor(teamB, session, discord, store)).rejects.toThrow(
-      ForbiddenError,
-    );
+    await expect(requireTeamRepActor(teamB, session, store)).rejects.toThrow(ForbiddenError);
     await expect(requireTeamManagerActor(teamB, session, discord, store)).rejects.toThrow(
       ForbiddenError,
     );

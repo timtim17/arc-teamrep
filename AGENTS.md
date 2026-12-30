@@ -44,7 +44,7 @@ DATA_STORE_MODE=memory DISCORD_API_MODE=mock bun run dev
 - **Production fail-fast**: `NODE_ENV=production`/`STAGE=prod` requires `DATA_STORE_MODE=dynamodb`, `DISCORD_API_MODE=live`, and a strong non-default `JWT_SECRET`.
 - **Bun built-ins**: prefer Bun commands directly over package-script aliases; package scripts live in each workspace's `package.json`. Root `bun check` only checks root tsconfig — use `-p packages/<name>` for workspace packages.
 - **Frontend assets**: import SVGs statically in TSX so Bun emits hashed assets; runtime string paths like `/assets/x.svg` are not discovered by the bundler. Favicon links in `index.html` use relative paths so the HTML bundler picks them up.
-- **Web Awesome CSS**: `native.css` applies `border-radius` to all `img` elements. Logo classes explicitly set `border-radius: 0`; avatar classes set `999px`.
+- **Web Awesome CSS**: imported from `@awesome.me/webawesome` in `src/main.tsx`; only ARC `theme.css`/`global.css` live in `public/styles`. `native.css` applies `border-radius` to all `img` elements, so logo classes explicitly set `border-radius: 0`; avatar classes set `999px`.
 - **wouter**: use `wouter-preact`, not `wouter` (the React package).
 - **`@types/node`**: packages using `process.env`/Node APIs must declare `@types/node`; frontend/backend tsconfigs include `["bun", "node"]`.
 - **Frontend API wrapper**: all calls go through `packages/frontend/src/api.ts` using relative `/api/...` paths. Mutating requests (`POST`/`PUT`/`PATCH`/`DELETE`) must set `x-amz-content-sha256` to the hex SHA-256 of the exact sent body (empty-string hash when no body).
@@ -52,6 +52,7 @@ DATA_STORE_MODE=memory DISCORD_API_MODE=mock bun run dev
 - **Security headers**: Hono API responses set nosniff, frame-deny, referrer policy, and CSP. Phase 3 CloudFront response headers policy should apply the same CSP to the SPA HTML (the Lambda header only covers `/api/*`).
 - **SPA helper routes**: `GET /api/teams/:key/transfer` (Team Rep only) and `GET /api/transfer/:token` (authenticated) preserve fetch behavior that Astro previously did server-side. `/api/auth/session` also returns additive `user.repTeams`.
 - **Discord default avatar**: when `avatar` is null, derive Discord's default embed avatar (`(BigInt(userId) >> 22n) % 6n`) rather than inventing an initial fallback.
+- **Shared Zod schemas**: request schemas validate unknown JSON in backend routes; response schemas are consumed by route tests as API contract checks. Only `packages/shared` depends on `zod`.
 - **No generic role endpoints**: never add arbitrary add/remove-any-role-for-any-user endpoints; Team Rep/POC changes stay team-scoped and membership-derived.
 
 ## User preferences

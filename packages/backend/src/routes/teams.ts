@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   addPocRequestSchema,
   confirmTransferRequestSchema,
@@ -17,9 +17,9 @@ import {
   requireTeamManagerActor,
   requireTeamRepActor,
   syncUserDiscordRoles,
-  syncUsersDiscordRoles,
 } from '../lib/roles';
 import { getDataStore } from '../lib/store';
+import { completePendingTransfer } from '../lib/transfers';
 import type { PendingTransfer, Team, TransferInitiation } from '../lib/types';
 
 const TRANSFER_TTL_SECONDS = 60 * 60 * 24; // 24 hours
@@ -97,23 +97,17 @@ teamRoutes.post('/', async (c) => {
   );
 });
 
-teamRoutes.get('/:key', async (c) => {
+const teamStatusHandler = async (c: Context<AppEnv>) => {
   const session = requireSession(c.get('session'));
   const store = getDataStore();
   const discord = getDiscordClient();
   const team = await requireTeamByKey(store, c.req.param('key'));
   const status = await getTeamRoleStatus(team, session, discord, store);
   return c.json(status);
-});
+};
 
-teamRoutes.get('/:key/status', async (c) => {
-  const session = requireSession(c.get('session'));
-  const store = getDataStore();
-  const discord = getDiscordClient();
-  const team = await requireTeamByKey(store, c.req.param('key'));
-  const status = await getTeamRoleStatus(team, session, discord, store);
-  return c.json(status);
-});
+teamRoutes.get('/:key', teamStatusHandler);
+teamRoutes.get('/:key/status', teamStatusHandler);
 
 teamRoutes.post('/:key/acquire', async (c) => {
   const session = requireSession(c.get('session'));
@@ -169,10 +163,9 @@ function buildTransferInitiation(transfer: PendingTransfer): TransferInitiation 
 teamRoutes.get('/:key/transfer', async (c) => {
   const session = requireSession(c.get('session'));
   const store = getDataStore();
-  const discord = getDiscordClient();
   const team = await requireTeamByKey(store, c.req.param('key'));
 
-  await requireTeamRepActor(team, session, discord, store);
+  await requireTeamRepActor(team, session, store);
 
   const pending = await store.getPendingTransfer(team.id);
   return c.json({ transfer: pending ? buildTransferInitiation(pending) : null });
@@ -181,11 +174,10 @@ teamRoutes.get('/:key/transfer', async (c) => {
 teamRoutes.post('/:key/transfer', async (c) => {
   const session = requireSession(c.get('session'));
   const store = getDataStore();
-  const discord = getDiscordClient();
   const team = await requireTeamByKey(store, c.req.param('key'));
 
   // Authorize against DynamoDB membership for this specific team.
-  await requireTeamRepActor(team, session, discord, store);
+  await requireTeamRepActor(team, session, store);
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const token = generateToken(24);
@@ -232,39 +224,7 @@ teamRoutes.post('/:key/transfer/confirm', async (c) => {
     throw new ForbiddenError('Invalid transfer token');
   }
 
-  if (pending.fromUserId === session.userId) {
-    throw new ValidationError('You are already the current Team Rep');
-  }
-
-  // Conditional DB write: succeeds only if pending.fromUserId is still rep.
-  await store.transferTeamRep(team.id, pending.fromUserId, {
-    teamId: team.id,
-    userId: session.userId,
-    username: session.username,
-    addedBy: session.userId,
-  });
-  await store.deletePendingTransfer(team.id);
-
-  const syncResults = await syncUsersDiscordRoles(discord, store, [
-    pending.fromUserId,
-    session.userId,
-  ]);
-  for (const sync of syncResults.filter((result) => !result.ok)) {
-    logAuditEvent({
-      eventType: 'DISCORD_SYNC_FAILED',
-      actorUserId: session.userId,
-      teamId: team.id,
-      targetUserId: sync.userId,
-      reason: sync.error,
-    });
-  }
-
-  logAuditEvent({
-    eventType: 'TEAM_REP_TRANSFER_COMPLETED',
-    actorUserId: session.userId,
-    teamId: team.id,
-    targetUserId: pending.fromUserId,
-  });
+  const syncResults = await completePendingTransfer({ team, pending, session, store, discord });
 
   return c.json({
     ok: true,
