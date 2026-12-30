@@ -31,7 +31,7 @@ async function readJson(request: Request): Promise<unknown> {
 export const teamRoutes = new Hono<AppEnv>();
 
 teamRoutes.get('/', async (c) => {
-  requireOperator(c.get('session'));
+  await requireOperator(c.get('session'), getDiscordClient());
   const store = getDataStore();
   const teams = await store.listTeams();
   const config = getConfig();
@@ -53,7 +53,7 @@ teamRoutes.get('/', async (c) => {
 });
 
 teamRoutes.post('/', async (c) => {
-  const session = requireOperator(c.get('session'));
+  const session = await requireOperator(c.get('session'), getDiscordClient());
   const rawBody = await readJson(c.req.raw);
   const parsed = createTeamRequestSchema.safeParse(rawBody);
   if (!parsed.success) {

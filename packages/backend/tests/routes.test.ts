@@ -103,9 +103,12 @@ afterAll(() => {
   process.env = { ...originalEnv };
 });
 
+let discord = new MockDiscordClient();
+
 beforeEach(() => {
   setDataStore(new MemoryDataStore());
-  setDiscordClient(new MockDiscordClient());
+  discord = new MockDiscordClient();
+  setDiscordClient(discord);
 });
 
 async function createTeam(client: TestClient, name = 'Route Test Team') {
@@ -125,6 +128,7 @@ describe('Hono routes via app.request()', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
     const data = (await res.json()) as Record<string, unknown>;
     expect(data.status).toBe('ok');
     expect(data.dataStoreMode).toBe('memory');
@@ -220,6 +224,21 @@ describe('Hono routes via app.request()', () => {
 
     const unauthRes = await app.request('/api/teams');
     expect(unauthRes.status).toBe(401);
+  });
+
+  it('revokes operator routes when the Discord admin role is removed', async () => {
+    const operator = new TestClient();
+    await operator.login(OPERATOR_ID);
+
+    discord.seedMember({ userId: OPERATOR_ID, username: 'arc_operator', roles: [] });
+
+    const { res: listRes } = await operator.json('/api/teams');
+    expect(listRes.status).toBe(403);
+    const { res: createRes } = await operator.json('/api/teams', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Should Not Create' }),
+    });
+    expect(createRes.status).toBe(403);
   });
 
   it('supports acquire, POC add/remove, and self-removal with team-scoped checks', async () => {
@@ -364,14 +383,32 @@ describe('Hono routes via app.request()', () => {
     expect(wrongTokenRes.status).toBe(404);
   });
 
-  it('fails fast when production is configured with the memory store', () => {
+  it('fails fast when production is misconfigured', () => {
     const base = getConfig();
+    const prod = {
+      ...base,
+      isProd: true,
+      dataStoreMode: 'dynamodb' as const,
+      discordApiMode: 'live' as const,
+      jwtSecret: 'a-strong-production-jwt-secret-with-32-plus-chars',
+    };
+
+    expect(() => assertProductionConfig({ ...prod, dataStoreMode: 'memory' })).toThrow(
+      /DATA_STORE_MODE=dynamodb/,
+    );
+    expect(() => assertProductionConfig({ ...prod, discordApiMode: 'mock' })).toThrow(
+      /DISCORD_API_MODE=live/,
+    );
     expect(() =>
-      assertProductionConfig({ ...base, isProd: true, dataStoreMode: 'memory' }),
-    ).toThrow(/DATA_STORE_MODE=dynamodb/);
-    expect(() =>
-      assertProductionConfig({ ...base, isProd: true, dataStoreMode: 'dynamodb' }),
-    ).not.toThrow();
+      assertProductionConfig({
+        ...prod,
+        jwtSecret: 'dev-only-jwt-secret-change-in-production-32bytes',
+      }),
+    ).toThrow(/JWT_SECRET/);
+    expect(() => assertProductionConfig({ ...prod, jwtSecret: 'too-short' })).toThrow(
+      /JWT_SECRET/,
+    );
+    expect(() => assertProductionConfig(prod)).not.toThrow();
 
     const prevNodeEnv = process.env.NODE_ENV;
     const prevMode = process.env.DATA_STORE_MODE;

@@ -1,5 +1,6 @@
+import type { DiscordClient } from './discord';
 import { ForbiddenError, NotFoundError, UnauthorizedError } from './errors';
-import { isAdmin } from './roles';
+import { isOperator, isServerDev } from './roles';
 import type { DataStore } from './store';
 import type { Team, UserSession } from './types';
 
@@ -10,12 +11,24 @@ export function requireSession(session: UserSession | null | undefined): UserSes
   return session;
 }
 
-export function requireOperator(session: UserSession | null | undefined): UserSession {
+export async function requireOperator(
+  session: UserSession | null | undefined,
+  discord: DiscordClient,
+): Promise<UserSession> {
   const verified = requireSession(session);
-  if (!verified.isOperator && !verified.isServerDev && !isAdmin(verified.roles)) {
+  const member = await discord.getMemberById(verified.userId);
+  const currentRoles = member?.roles ?? [];
+  const isOp = isOperator(currentRoles);
+  const isDev = isServerDev(currentRoles);
+  if (!isOp && !isDev) {
     throw new ForbiddenError('Operator or Server Dev privileges are required for this action');
   }
-  return verified;
+  return {
+    ...verified,
+    roles: currentRoles,
+    isOperator: isOp,
+    isServerDev: isDev,
+  };
 }
 
 export async function requireTeamByKey(store: DataStore, key: string | undefined): Promise<Team> {
