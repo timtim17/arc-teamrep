@@ -1,0 +1,27 @@
+{
+  "name": "@arc-team-manager/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "test": "bun test",
+    "test:emulator": "bun test tests/emulator",
+    "seed": "bun run scripts/seed.ts"
+  },
+  "dependencies": {
+    "@arc-team-manager/shared": "workspace:*",
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/lib-dynamodb": "^3.1197.0",
+    "@discordjs/rest": "^2.6.3",
+    "@hono/node-server": "^1.19.6",
+    "discord-api-types": "^0.38.65",
+    "hono": "^4.10.7",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

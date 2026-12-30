@@ -12,6 +12,15 @@ My observations on top of the below handoff notes.
 - Tested live discord auth and role add/remove, which seems to work correctly.
 - What is the staging stage for, exactly? Testing infra? We only really have the 1 set of discord creds and guild/role ids
 - Why is `stage` a string in CDK, surely it'd be a enum or type?
+- Where is the deployment target for everything? Certain API/backend needs compute (lambda?), but could the rest be a static app on GitHub Pages or other host?
+- Why Node 22 in CDK and not Node 24+?
+- Why do we need API Gateway? Is there an added cost? Why not just... uh, vibes against a Lambda URL
+- Why is OperatorGuard.astro necessary? Nothing specific is guarded by it.
+- Since we are using a fuzzy search for finding discord users to add POC to, maybe we should have some sort of confirmation step?
+    - Always double check? Or maybe if the username is an exact match we can just do it.
+- Was Astro the right choice for framework? This is mostly a small interactive tool, not a content-first website. Is it worth changing this decision?
+    - Svelte, Preact+bun? Though, Astro is the same framework for the main website.
+    - Separate bun/hono/rust???/Lambda web function for the API?
 
 
 # Agent Handoff — Next Steps

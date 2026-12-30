@@ -1,0 +1,20 @@
+{
+  "name": "@arc-team-manager/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "build": "bun check && bun build ./index.html --outdir ./dist --public-path / --minify",
+    "preview": "bun run scripts/preview.ts"
+  },
+  "dependencies": {
+    "@arc-team-manager/shared": "workspace:*",
+    "preact": "^11.3.0",
+    "wouter-preact": "^3.13.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12"
+  }
+}
