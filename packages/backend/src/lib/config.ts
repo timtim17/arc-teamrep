@@ -8,6 +8,7 @@ export interface AppConfig {
   discordServerDevRoleId: string;
   discordTeamRepRoleId: string;
   discordPocRoleId: string;
+  discordAuditChannelId: string;
   discordRedirectUri: string;
   jwtSecret: string;
   csrfSecret: string;
@@ -26,9 +27,17 @@ function getEnv(name: string, fallback = ''): string {
   return process.env[name] ?? fallback;
 }
 
+export const SUPPORTED_STAGES = ['prod'] as const;
+
 export function getConfig(): AppConfig {
   const appUrl = getEnv('PUBLIC_APP_URL', 'http://localhost:4321');
-  const isProd = process.env.NODE_ENV === 'production' || getEnv('STAGE') === 'prod';
+  const rawStage = getEnv('STAGE').trim();
+  if (rawStage && !(SUPPORTED_STAGES as readonly string[]).includes(rawStage)) {
+    throw new Error(
+      `Unsupported STAGE "${rawStage}"; supported stages: ${SUPPORTED_STAGES.join(', ')}`,
+    );
+  }
+  const isProd = process.env.NODE_ENV === 'production' || rawStage === 'prod';
 
   return {
     appUrl,
@@ -40,6 +49,7 @@ export function getConfig(): AppConfig {
     discordServerDevRoleId: getEnv('DISCORD_SERVER_DEV_ROLE_ID', 'role-server-dev'),
     discordTeamRepRoleId: getEnv('DISCORD_TEAM_REP_ROLE_ID', 'role-team-rep'),
     discordPocRoleId: getEnv('DISCORD_POC_ROLE_ID', 'role-poc'),
+    discordAuditChannelId: getEnv('DISCORD_AUDIT_CHANNEL_ID', ''),
     discordRedirectUri: getEnv('DISCORD_REDIRECT_URI', `${appUrl}/api/auth/discord/callback`),
     jwtSecret: getEnv('JWT_SECRET', DEV_JWT_SECRET),
     csrfSecret: getEnv('CSRF_SECRET', 'dev-only-csrf-secret-change-in-production-32bytes'),
@@ -68,9 +78,7 @@ export function assertProductionConfig(config: AppConfig = getConfig()): void {
     );
   }
   if (config.discordApiMode !== 'live') {
-    throw new Error(
-      'DISCORD_API_MODE=live is required in production; mock login is not allowed',
-    );
+    throw new Error('DISCORD_API_MODE=live is required in production; mock login is not allowed');
   }
   if (!config.jwtSecret || config.jwtSecret === DEV_JWT_SECRET || config.jwtSecret.length < 32) {
     throw new Error('JWT_SECRET must be set to a strong secret in production');

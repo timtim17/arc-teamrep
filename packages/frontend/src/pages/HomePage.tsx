@@ -3,6 +3,7 @@ import { useLocation } from 'wouter-preact';
 import { discordAvatarUrl } from '../avatar';
 import SelfRemovePOC from '../components/SelfRemovePOC';
 import TeamList from '../components/TeamList';
+import { useTranslation } from '../i18n';
 import { useSession } from '../session';
 
 function CopyIcon() {
@@ -26,6 +27,7 @@ function CopyIcon() {
 
 export function HomePage() {
   const { loading, user } = useSession();
+  const { t } = useTranslation();
   const [, setLocation] = useLocation();
   const [teamCode, setTeamCode] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -61,24 +63,24 @@ export function HomePage() {
 
   return (
     <div class="page-container">
-      <h1 style="margin-top: 0; color: var(--arc-blue);">ARC Discord Team Manager</h1>
-      <p class="arc-muted">
-        Manage Team Rep and Point of Contact roles for ARC Robotics Discord.
-      </p>
+      <h1 style="margin-top: 0; color: var(--arc-blue);">{t('app.title')}</h1>
+      <p class="arc-muted">{t('app.subtitle')}</p>
 
-      {authError && <p class="arc-alert arc-alert-error">Authentication error: {authError}</p>}
+      {authError && (
+        <p class="arc-alert arc-alert-error">{t('auth.error', { error: authError })}</p>
+      )}
 
       {loading ? (
         <div class="arc-card">
-          <p class="arc-muted">Loading...</p>
+          <p class="arc-muted">{t('common.loading')}</p>
         </div>
       ) : !user ? (
         <div class="arc-card">
-          <h2>Welcome</h2>
-          <p>Sign in with Discord to manage your team's leadership roles.</p>
+          <h2>{t('home.welcome')}</h2>
+          <p>{t('home.welcomeBody')}</p>
           <div style="margin-top: 1.25rem;">
             <a href="/api/auth/discord" class="arc-btn arc-btn-primary">
-              Login with Discord
+              {t('common.loginWithDiscord')}
             </a>
           </div>
         </div>
@@ -90,22 +92,26 @@ export function HomePage() {
                 <img src={avatarUrl} alt="" class="account-avatar" width={56} height={56} />
               )}
               <div class="account-identity">
-                <h2>Signed in as {user.username}</h2>
+                <h2>{t('home.signedInAs', { username: user.username })}</h2>
                 {hasRoleBadges && (
                   <div class="arc-badges account-badges">
-                    {user.isOperator && <span class="arc-badge arc-badge-operator">Operator</span>}
-                    {user.isServerDev && (
-                      <span class="arc-badge arc-badge-server-dev">Server Dev</span>
+                    {user.isOperator && (
+                      <span class="arc-badge arc-badge-operator">{t('common.operator')}</span>
                     )}
-                    {userIsTeamRep && <span class="arc-badge arc-badge-rep">Team Rep</span>}
-                    {userIsPOC && <span class="arc-badge arc-badge-poc">Point of Contact</span>}
+                    {user.isServerDev && (
+                      <span class="arc-badge arc-badge-server-dev">{t('common.serverDev')}</span>
+                    )}
+                    {userIsTeamRep && (
+                      <span class="arc-badge arc-badge-rep">{t('common.teamRep')}</span>
+                    )}
+                    {userIsPOC && <span class="arc-badge arc-badge-poc">{t('common.poc')}</span>}
                   </div>
                 )}
               </div>
             </div>
             {canSelfRemovePOC && (
               <div style="margin-top: 1rem;">
-                <p class="arc-muted">You currently hold the Point of Contact role.</p>
+                <p class="arc-muted">{t('home.youHoldPoc')}</p>
                 <SelfRemovePOC />
               </div>
             )}
@@ -113,8 +119,8 @@ export function HomePage() {
 
           {repTeams.length > 0 && (
             <div class="arc-card">
-              <h2>Your {repTeams.length === 1 ? 'Team' : 'Teams'}</h2>
-              <p class="arc-muted">Manage Points of Contact or transfer your Team Rep role.</p>
+              <h2>{t(repTeams.length === 1 ? 'home.yourTeam' : 'home.yourTeams')}</h2>
+              <p class="arc-muted">{t('home.yourTeamsBody')}</p>
               <ul class="arc-list">
                 {repTeams.map((team) => (
                   <li key={team.id} class="arc-list-item">
@@ -122,13 +128,13 @@ export function HomePage() {
                       <strong class="arc-team-name">{team.name}</strong>
                       <div class="arc-meta arc-code-row">
                         <span>
-                          Code: <code>{team.key}</code>
+                          {t('home.code')} <code>{team.key}</code>
                         </span>
                         <button
                           type="button"
                           class="arc-copy-inline"
-                          title={copiedKey === team.id ? 'Copied!' : 'Copy team code'}
-                          aria-label={`Copy code for ${team.name}`}
+                          title={copiedKey === team.id ? t('home.copied') : t('home.copyCode')}
+                          aria-label={t('home.copyCodeAria', { team: team.name })}
                           onClick={() => void copyValue(team.key, team.id)}
                         >
                           <CopyIcon />
@@ -137,10 +143,10 @@ export function HomePage() {
                     </div>
                     <div class="arc-row-actions">
                       <a href={`/teams/${team.key}/poc`} class="arc-btn arc-btn-primary">
-                        Manage POCs
+                        {t('home.managePocs')}
                       </a>
                       <a href={`/teams/${team.key}/transfer`} class="arc-btn arc-btn-secondary">
-                        Transfer
+                        {t('home.transfer')}
                       </a>
                     </div>
                   </li>
@@ -152,21 +158,19 @@ export function HomePage() {
           {(user.isOperator || user.isServerDev) && <TeamList />}
 
           <div class="arc-card">
-            <h2>Claim a Team</h2>
-            <p class="arc-muted">
-              Have a team code from an ARC Operator? Enter it below to claim the Team Rep role.
-            </p>
+            <h2>{t('home.claimTeam')}</h2>
+            <p class="arc-muted">{t('home.claimBody')}</p>
             <form class="arc-inline-form" onSubmit={handleTeamJump}>
               <input
                 type="text"
                 class="arc-input"
-                placeholder="Team code"
+                placeholder={t('home.teamCode')}
                 required
                 value={teamCode}
                 onInput={(e) => setTeamCode((e.target as HTMLInputElement).value)}
               />
               <button type="submit" class="arc-btn arc-btn-primary">
-                Continue
+                {t('home.continue')}
               </button>
             </form>
           </div>

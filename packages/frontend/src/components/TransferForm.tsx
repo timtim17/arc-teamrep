@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import { apiFetch } from '../api';
+import { useTranslation } from '../i18n';
 import type { DiscordSyncResult } from '@arc-team-manager/shared';
 
 interface TransferFormProps {
@@ -56,6 +57,7 @@ export default function TransferForm({
   initialExpiresAt,
   canInitiate,
 }: TransferFormProps) {
+  const { t, locale } = useTranslation();
   const [transferUrl, setTransferUrl] = useState<string | null>(initialTransferUrl ?? null);
   const [expiresAt, setExpiresAt] = useState<number | null>(initialExpiresAt ?? null);
   const [token] = useState(initialToken ?? '');
@@ -68,6 +70,8 @@ export default function TransferForm({
   const [retryingSync, setRetryingSync] = useState(false);
   const [transferCompleted, setTransferCompleted] = useState(false);
 
+  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
+
   async function handleInitiate() {
     setLoading(true);
     setError(null);
@@ -79,9 +83,9 @@ export default function TransferForm({
       setTransferUrl(data.transfer.transferUrl);
       setExpiresAt(data.transfer.expiresAt);
       setCopied(false);
-      setMessage('Transfer link generated. Share it with your incoming Team Rep.');
+      setMessage(t('transfer.generated'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to initiate transfer');
+      setError(err instanceof Error ? err.message : t('transfer.failedInitiate'));
     } finally {
       setLoading(false);
     }
@@ -112,22 +116,24 @@ export default function TransferForm({
         body: JSON.stringify({ token: token.trim() }),
       });
       const failed = (data.sync ?? []).filter((result) => !result.ok);
-      setMessage('Team Rep role transferred successfully!');
+      setMessage(t('transfer.confirmSuccess'));
       setTransferCompleted(true);
       setTransferUrl(null);
       if (failed.length > 0) {
         setSyncFailed(true);
         setSyncWarning(
-          `Database updated, but Discord role sync failed for ${failed
-            .map((result) => `${result.userId} (${result.error ?? 'unknown error'})`)
-            .join(', ')}. An Operator can retry syncing the affected user.`,
+          t('transfer.syncFailedList', {
+            users: failed
+              .map((result) => `${result.userId} (${result.error ?? 'unknown error'})`)
+              .join(', '),
+          }),
         );
       } else {
         // Mirror the acquire flow: go straight to the team dashboard as the new Team Rep.
         window.location.href = `/teams/${encodeURIComponent(teamKey)}`;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to confirm transfer');
+      setError(err instanceof Error ? err.message : t('transfer.failedConfirm'));
     } finally {
       setLoading(false);
     }
@@ -143,14 +149,14 @@ export default function TransferForm({
       if (data.sync && data.sync.ok) {
         setSyncFailed(false);
         setSyncWarning(null);
-        setMessage('Your Discord roles synced successfully.');
+        setMessage(t('transfer.synced'));
       } else {
         setSyncWarning(
-          `Discord role sync is still failing: ${data.sync?.error ?? 'unknown error'}.`,
+          t('transfer.syncStillFailing', { error: data.sync?.error ?? 'unknown error' }),
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not retry Discord sync');
+      setError(err instanceof Error ? err.message : t('transfer.couldNotRetry'));
     } finally {
       setRetryingSync(false);
     }
@@ -158,7 +164,7 @@ export default function TransferForm({
 
   return (
     <div class="arc-card">
-      <h2>{teamName ? `Transfer: ${teamName}` : 'Team Rep Role Transfer'}</h2>
+      <h2>{teamName ? t('transfer.titleWithTeam', { team: teamName }) : t('transfer.title')}</h2>
 
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
       {message && <p class="arc-alert arc-alert-success">{message}</p>}
@@ -170,37 +176,28 @@ export default function TransferForm({
           disabled={retryingSync}
           onClick={() => void handleRetrySync()}
         >
-          {retryingSync ? 'Retrying sync...' : 'Retry My Discord Sync'}
+          {retryingSync ? t('transfer.retrying') : t('transfer.retryMine')}
         </button>
       )}
 
       {initialToken && transferCompleted ? (
         <div>
-          <p class="arc-muted">
-            This transfer link has been used. You can manage the team from its dashboard.
-          </p>
+          <p class="arc-muted">{t('transfer.used')}</p>
           <a href={`/teams/${encodeURIComponent(teamKey)}`} class="arc-btn arc-btn-primary">
-            Go to Team Dashboard
+            {t('transfer.goDashboard')}
           </a>
         </div>
       ) : initialToken ? (
         <form onSubmit={handleConfirm}>
-          <p class="arc-muted">
-            Accepting this transfer will grant you the Team Rep role and immediately remove the
-            current Team Rep&apos;s access to manage this team.
-          </p>
+          <p class="arc-muted">{t('transfer.acceptBody')}</p>
           <input type="hidden" value={token} />
           <button type="submit" disabled={loading} class="arc-btn arc-btn-primary">
-            {loading ? 'Transferring...' : 'Accept & Confirm Team Rep Transfer'}
+            {loading ? t('transfer.transferring') : t('transfer.acceptConfirm')}
           </button>
         </form>
       ) : canInitiate ? (
         <>
-          <p class="arc-muted">
-            Share a one-time transfer link with your incoming Team Rep. Once they accept it, your
-            Team Rep role and access to manage this team will be removed immediately. You will
-            remain a Point of Contact for this team; the new Team Rep can remove that if desired.
-          </p>
+          <p class="arc-muted">{t('transfer.initiateBody')}</p>
 
           {transferUrl ? (
             <>
@@ -209,15 +206,15 @@ export default function TransferForm({
                   type="text"
                   value={transferUrl}
                   readOnly
-                  aria-label="Active transfer link"
+                  aria-label={t('transfer.activeLinkAria')}
                   class="arc-input"
                   onFocus={(e) => (e.target as HTMLInputElement).select()}
                 />
                 <button
                   type="button"
                   class="arc-btn arc-btn-primary arc-btn-icon"
-                  title={copied ? 'Copied!' : 'Copy transfer link'}
-                  aria-label="Copy transfer link"
+                  title={copied ? t('transfer.copied') : t('transfer.copyLink')}
+                  aria-label={t('transfer.copyLink')}
                   onClick={() => void handleCopy()}
                 >
                   {copied ? <CheckIcon /> : <CopyIcon />}
@@ -234,8 +231,12 @@ export default function TransferForm({
                 }}
               >
                 <span class="arc-meta">
-                  One-time use
-                  {expiresAt ? ` · Expires ${new Date(expiresAt * 1000).toLocaleString()}` : ''}
+                  {t('transfer.oneTimeUse')}
+                  {expiresAt
+                    ? ` · ${t('transfer.expires', {
+                        date: new Date(expiresAt * 1000).toLocaleString(dateLocale),
+                      })}`
+                    : ''}
                 </span>
                 <button
                   type="button"
@@ -243,7 +244,7 @@ export default function TransferForm({
                   class="arc-btn arc-btn-secondary"
                   onClick={() => void handleInitiate()}
                 >
-                  {loading ? 'Replacing...' : 'Replace Link'}
+                  {loading ? t('transfer.replacing') : t('transfer.replaceLink')}
                 </button>
               </div>
             </>
@@ -254,14 +255,12 @@ export default function TransferForm({
               class="arc-btn arc-btn-primary"
               onClick={() => void handleInitiate()}
             >
-              {loading ? 'Generating...' : 'Generate Transfer Link'}
+              {loading ? t('transfer.generating') : t('transfer.generate')}
             </button>
           )}
         </>
       ) : (
-        <p class="arc-alert arc-alert-error">
-          Only the current Team Rep can initiate a role transfer.
-        </p>
+        <p class="arc-alert arc-alert-error">{t('transfer.onlyRep')}</p>
       )}
     </div>
   );

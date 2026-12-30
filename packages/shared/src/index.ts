@@ -154,7 +154,6 @@ export interface TransferInviteInfo {
   fromUserId: string;
 }
 
-
 // ── Request schemas ──────────────────────────────────────────────────────────
 
 export const mockLoginRequestSchema = z.object({
@@ -167,6 +166,7 @@ export const createTeamRequestSchema = z.object({
 
 export const addPocRequestSchema = z.object({
   username: z.string().trim().min(1, 'Discord username is required').max(64),
+  confirmUserId: z.string().min(1).optional(),
 });
 
 export const confirmTransferRequestSchema = z.object({
@@ -182,6 +182,21 @@ export const syncRolesRequestSchema = z.object({
 export const apiErrorSchema = z.object({
   error: z.string(),
   code: z.string(),
+});
+
+export const pocCandidateSchema = z.object({
+  userId: z.string(),
+  username: z.string(),
+  globalName: z.string().nullable().optional(),
+  avatar: z.string().nullable().optional(),
+});
+
+export type PocCandidate = z.infer<typeof pocCandidateSchema>;
+
+export const pocConfirmationRequiredSchema = z.object({
+  error: z.string(),
+  code: z.literal('USERNAME_CONFIRMATION_REQUIRED'),
+  candidates: z.array(pocCandidateSchema),
 });
 
 export const teamSchema = z.object({

@@ -7,16 +7,18 @@ import { POCPage } from './pages/POCPage';
 import { TeamDashboardPage } from './pages/TeamDashboardPage';
 import { TransferAcceptPage } from './pages/TransferAcceptPage';
 import { TransferPage } from './pages/TransferPage';
+import { useTranslation } from './i18n';
 import { SessionProvider } from './session';
 
 function NotFoundPage() {
+  const { t } = useTranslation();
   return (
     <div class="page-container">
       <div class="arc-card">
-        <h2>Page Not Found</h2>
-        <p class="arc-muted">The page you requested does not exist.</p>
+        <h2>{t('notFound.title')}</h2>
+        <p class="arc-muted">{t('notFound.body')}</p>
         <a href="/" class="arc-btn arc-btn-primary">
-          Back to Home
+          {t('common.backHome')}
         </a>
       </div>
     </div>

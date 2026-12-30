@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiFetch } from '../api';
+import { useTranslation } from '../i18n';
 
 interface TeamSummary {
   id: string;
@@ -49,6 +50,7 @@ function CheckIcon() {
 }
 
 export default function TeamList() {
+  const { t, locale } = useTranslation();
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [newTeamName, setNewTeamName] = useState('');
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ export default function TeamList() {
       const data = await apiFetch<{ teams: TeamSummary[] }>('/api/teams');
       setTeams(data.teams);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load teams');
+      setError(err instanceof Error ? err.message : t('teamList.failedLoad'));
     } finally {
       setLoading(false);
     }
@@ -86,7 +88,7 @@ export default function TeamList() {
       setNewTeamName('');
       await loadTeams();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create team');
+      setError(err instanceof Error ? err.message : t('teamList.failedCreate'));
     } finally {
       setSubmitting(false);
     }
@@ -102,33 +104,35 @@ export default function TeamList() {
     }
   }
 
+  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
+
   return (
     <div class="arc-card">
-      <h2>Operator Dashboard: Teams</h2>
-      <p class="arc-muted">Create teams and share their code or link with Team Reps.</p>
+      <h2>{t('teamList.title')}</h2>
+      <p class="arc-muted">{t('teamList.subtitle')}</p>
 
       <form onSubmit={handleCreateTeam} class="arc-inline-form">
         <input
           type="text"
           value={newTeamName}
           onInput={(e) => setNewTeamName((e.target as HTMLInputElement).value)}
-          placeholder="New team name (e.g. Purdue ARC)"
+          placeholder={t('teamList.placeholder')}
           required
           minLength={2}
           maxLength={80}
           class="arc-input"
         />
         <button type="submit" disabled={submitting} class="arc-btn arc-btn-primary">
-          {submitting ? 'Creating...' : 'Create Team'}
+          {submitting ? t('teamList.creating') : t('teamList.create')}
         </button>
       </form>
 
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
 
       {loading ? (
-        <p class="arc-muted">Loading teams...</p>
+        <p class="arc-muted">{t('teamList.loading')}</p>
       ) : teams.length === 0 ? (
-        <p class="arc-muted">No teams created yet.</p>
+        <p class="arc-muted">{t('teamList.empty')}</p>
       ) : (
         <ul class="arc-list">
           {teams.map((team) => {
@@ -140,35 +144,41 @@ export default function TeamList() {
                   <strong class="arc-team-name">{team.name}</strong>
                   <div class="arc-meta arc-code-row">
                     <span>
-                      Code: <code>{team.key}</code>
+                      {t('teamList.code')} <code>{team.key}</code>
                     </span>
                     <button
                       type="button"
                       class="arc-copy-inline"
-                      title={copiedId === codeMarker ? 'Copied code!' : 'Copy team code'}
-                      aria-label={`Copy code for ${team.name}`}
+                      title={
+                        copiedId === codeMarker ? t('teamList.copiedCode') : t('teamList.copyCode')
+                      }
+                      aria-label={t('teamList.copyCodeAria', { team: team.name })}
                       onClick={() => void copyValue(team.key, codeMarker)}
                     >
                       {copiedId === codeMarker ? <CheckIcon /> : <CopyIcon />}
                     </button>
                   </div>
                   <div class="arc-meta">
-                    POCs: {team.pocCount} · Created{' '}
-                    {new Date(team.createdAt).toLocaleDateString()}
+                    {t('teamList.meta', {
+                      count: team.pocCount,
+                      date: new Date(team.createdAt).toLocaleDateString(dateLocale),
+                    })}
                   </div>
                 </div>
                 <div class="arc-row-actions">
                   <button
                     type="button"
                     class="arc-btn arc-btn-secondary arc-btn-icon"
-                    title={copiedId === urlMarker ? 'Copied URL!' : 'Copy team link'}
-                    aria-label={`Copy link for ${team.name}`}
+                    title={
+                      copiedId === urlMarker ? t('teamList.copiedUrl') : t('teamList.copyLink')
+                    }
+                    aria-label={t('teamList.copyLinkAria', { team: team.name })}
                     onClick={() => void copyValue(team.url, urlMarker)}
                   >
                     {copiedId === urlMarker ? <CheckIcon /> : <CopyIcon />}
                   </button>
                   <a href={`${team.path}/poc`} class="arc-btn arc-btn-primary">
-                    Manage POCs
+                    {t('teamList.managePocs')}
                   </a>
                 </div>
               </li>

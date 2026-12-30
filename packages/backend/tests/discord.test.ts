@@ -116,10 +116,11 @@ describe('LiveDiscordClient (via @discordjs/rest)', () => {
     expect(missing).toBeNull();
   });
 
-  it('prefers exact username match in findMemberByUsername', async () => {
-    const member = await client.findMemberByUsername('@Bob');
-    expect(member?.userId).toBe('u-3');
-    expect(member?.username).toBe('bob');
+  it('returns all guild member search matches from searchMembers', async () => {
+    const members = await client.searchMembers('@Bob');
+    expect(members.map((member) => member.userId)).toEqual(['u-2', 'u-3']);
+    expect(captured[0]?.url).toContain('/guilds/guild-999/members/search');
+    expect(captured[0]?.url).toContain('query=bob');
   });
 
   it('sends PUT/DELETE with Bot auth for addRole/removeRole and surfaces 403', async () => {

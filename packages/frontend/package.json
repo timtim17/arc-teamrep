@@ -11,9 +11,10 @@
   },
   "dependencies": {
     "@arc-team-manager/shared": "workspace:*",
+    "@awesome.me/webawesome": "^3.16.0",
+    "i18next": "^27.2.17",
     "preact": "^11.3.0",
-    "wouter-preact": "^3.13.0",
-    "@awesome.me/webawesome": "^3.16.0"
+    "wouter-preact": "^3.13.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

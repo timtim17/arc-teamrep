@@ -4,6 +4,8 @@ import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -14,7 +16,21 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 const DEFAULT_PROJECT_NAME = 'arc-team-manager';
-const DEFAULT_STAGE = 'prod';
+
+export enum Stage {
+  Prod = 'prod',
+}
+
+export function parseStage(value: string | undefined): Stage {
+  const trimmed = value?.trim();
+  if (!trimmed) return Stage.Prod;
+  if ((Object.values(Stage) as string[]).includes(trimmed)) {
+    return trimmed as Stage;
+  }
+  throw new Error(
+    `Unsupported stage "${trimmed}"; supported stages: ${Object.values(Stage).join(', ')}`,
+  );
+}
 
 // Minimal provisioned capacity per table/GSI keeps the total at 5 RCU / 5 WCU,
 // well within the 25 RCU / 25 WCU ceiling. DynamoDB burst capacity absorbs bursts.
@@ -33,6 +49,10 @@ const SECRET_PARAMETER_MAPPINGS = [
   },
   { envVar: 'SSM_DISCORD_TEAM_REP_ROLE_ID_PARAM', parameterSuffix: 'discord/team-rep-role-id' },
   { envVar: 'SSM_DISCORD_POC_ROLE_ID_PARAM', parameterSuffix: 'discord/poc-role-id' },
+  {
+    envVar: 'SSM_DISCORD_AUDIT_CHANNEL_ID_PARAM',
+    parameterSuffix: 'discord/audit-channel-id',
+  },
   { envVar: 'SSM_JWT_SECRET_PARAM', parameterSuffix: 'jwt-secret' },
   { envVar: 'SSM_CSRF_SECRET_PARAM', parameterSuffix: 'csrf-secret' },
 ] as const;
@@ -64,7 +84,7 @@ function handler(event) {
 
 export interface ArcTeamManagerStackProps extends cdk.StackProps {
   /** Deployment stage used in resource names and SSM parameter paths. Defaults to prod. */
-  stage?: string;
+  stage?: Stage;
   /** Project name used as a prefix for resources and SSM parameter paths. */
   projectName?: string;
   /** Optional custom domain served by CloudFront (DNS stays wherever it is managed today). */
@@ -88,7 +108,7 @@ export class ArcTeamManagerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: ArcTeamManagerStackProps = {}) {
     super(scope, id, props);
 
-    const stage = props.stage?.trim() || DEFAULT_STAGE;
+    const stage = parseStage(props.stage);
     const projectName = props.projectName?.trim() || DEFAULT_PROJECT_NAME;
     const namePrefix = `${projectName}-${stage}`;
     const ssmPrefix = `/${projectName}/${stage}`;
@@ -151,8 +171,7 @@ export class ArcTeamManagerStack extends cdk.Stack {
     });
     this.pendingTransfersTable = pendingTransfersTable;
 
-    (pendingTransfersTable.node.defaultChild as dynamodb.CfnTable).billingMode =
-      'PROVISIONED';
+    (pendingTransfersTable.node.defaultChild as dynamodb.CfnTable).billingMode = 'PROVISIONED';
 
     pendingTransfersTable.addGlobalSecondaryIndex({
       indexName: 'token-index',
@@ -227,6 +246,12 @@ export class ArcTeamManagerStack extends cdk.Stack {
       authType: lambda.FunctionUrlAuthType.AWS_IAM,
     });
     this.apiFunctionUrl = apiFunctionUrl;
+
+    new events.Rule(this, 'RoleAuditSchedule', {
+      description: 'Weekly Discord role drift audit',
+      schedule: events.Schedule.rate(cdk.Duration.days(7)),
+      targets: [new targets.LambdaFunction(apiFunction)],
+    });
 
     const frontendBucket = new s3.Bucket(this, 'FrontendBucket', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -310,8 +335,7 @@ export class ArcTeamManagerStack extends cdk.Stack {
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-          originRequestPolicy:
-            cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           responseHeadersPolicy: securityHeadersPolicy,
           compress: true,
         },
@@ -335,9 +359,7 @@ export class ArcTeamManagerStack extends cdk.Stack {
 
     new s3deploy.BucketDeployment(this, 'FrontendDeployment', {
       sources: [
-        s3deploy.Source.asset(
-          props.frontendDistPath ?? join(__dirname, '../../frontend/dist'),
-        ),
+        s3deploy.Source.asset(props.frontendDistPath ?? join(__dirname, '../../frontend/dist')),
       ],
       destinationBucket: frontendBucket,
       distribution,

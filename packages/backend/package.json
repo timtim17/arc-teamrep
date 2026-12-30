@@ -8,7 +8,8 @@
     "start": "bun src/index.ts",
     "test": "bun test",
     "test:emulator": "bun test tests/emulator",
-    "seed": "bun run scripts/seed.ts"
+    "seed": "bun run scripts/seed.ts",
+    "audit-roles": "bun run scripts/audit-roles.ts"
   },
   "dependencies": {
     "@arc-team-manager/shared": "workspace:*",

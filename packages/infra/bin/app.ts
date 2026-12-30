@@ -1,5 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
-import { ArcTeamManagerStack } from '../lib/arc-team-manager-stack';
+import { ArcTeamManagerStack, parseStage } from '../lib/arc-team-manager-stack';
 
 const app = new cdk.App();
 
@@ -10,7 +10,7 @@ function contextOrEnv(key: string, envVar: string): string | undefined {
   return envValue || undefined;
 }
 
-const stage = contextOrEnv('stage', 'ARC_STAGE') ?? 'prod';
+const stage = parseStage(contextOrEnv('stage', 'ARC_STAGE'));
 const projectName = contextOrEnv('projectName', 'ARC_PROJECT_NAME') ?? 'arc-team-manager';
 const customDomain = contextOrEnv('customDomain', 'ARC_CUSTOM_DOMAIN');
 const certificateArn = contextOrEnv('certificateArn', 'ARC_CERTIFICATE_ARN');

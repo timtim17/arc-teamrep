@@ -1,13 +1,15 @@
 import type { ComponentChildren } from 'preact';
+import { useTranslation } from '../i18n';
 import { useSession } from '../session';
 
 export function AuthGuard({ children }: { children: ComponentChildren }) {
   const { loading, user } = useSession();
+  const { t } = useTranslation();
 
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">Checking your session...</p>
+        <p class="arc-muted">{t('auth.checking')}</p>
       </div>
     );
   }
@@ -15,12 +17,10 @@ export function AuthGuard({ children }: { children: ComponentChildren }) {
   if (!user) {
     return (
       <div class="arc-card">
-        <h2>Authentication Required</h2>
-        <p class="arc-muted">
-          Please sign in with your Discord account to access this page.
-        </p>
+        <h2>{t('auth.required')}</h2>
+        <p class="arc-muted">{t('auth.requiredBody')}</p>
         <a href="/api/auth/discord" class="arc-btn arc-btn-primary">
-          Login with Discord
+          {t('common.loginWithDiscord')}
         </a>
       </div>
     );

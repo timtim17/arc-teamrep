@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'bun:test';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
-import { ArcTeamManagerStack } from '../lib/arc-team-manager-stack';
+import { ArcTeamManagerStack, Stage, parseStage } from '../lib/arc-team-manager-stack';
 
 const ACCOUNT = '123456789012';
 const REGION = 'us-east-2';
@@ -20,7 +20,7 @@ function synthTemplate(overrides: StackOverrides = {}): Template {
   const app = new cdk.App();
   const stack = new ArcTeamManagerStack(app, 'TestArcTeamManager', {
     env: { account: ACCOUNT, region: REGION },
-    stage: 'prod',
+    stage: Stage.Prod,
     projectName: 'arc-team-manager',
     customDomain: 'teamrep.example.org',
     certificateArn: CERTIFICATE_ARN,
@@ -85,6 +85,7 @@ describe('ArcTeamManagerStack', () => {
       SSM_DISCORD_SERVER_DEV_ROLE_ID_PARAM: '/arc-team-manager/prod/discord/server-dev-role-id',
       SSM_DISCORD_TEAM_REP_ROLE_ID_PARAM: '/arc-team-manager/prod/discord/team-rep-role-id',
       SSM_DISCORD_POC_ROLE_ID_PARAM: '/arc-team-manager/prod/discord/poc-role-id',
+      SSM_DISCORD_AUDIT_CHANNEL_ID_PARAM: '/arc-team-manager/prod/discord/audit-channel-id',
       SSM_JWT_SECRET_PARAM: '/arc-team-manager/prod/jwt-secret',
       SSM_CSRF_SECRET_PARAM: '/arc-team-manager/prod/csrf-secret',
     };
@@ -182,7 +183,7 @@ describe('ArcTeamManagerStack', () => {
     expect(ssmStatements[0]!.Effect).toBe('Allow');
 
     const resources = (ssmStatements[0]!.Resource ?? ssmStatements[0]!.Resources) as unknown[];
-    expect(resources).toHaveLength(11);
+    expect(resources).toHaveLength(12);
     const parameterNames = resources.map((resource) => {
       const text = typeof resource === 'string' ? resource : JSON.stringify(resource);
       expect(text).toContain(`:ssm:${REGION}:${ACCOUNT}:parameter/`);
@@ -193,6 +194,7 @@ describe('ArcTeamManagerStack', () => {
     expect(parameterNames.sort()).toEqual(
       [
         'arc-team-manager/prod/csrf-secret',
+        'arc-team-manager/prod/discord/audit-channel-id',
         'arc-team-manager/prod/discord/bot-token',
         'arc-team-manager/prod/discord/client-id',
         'arc-team-manager/prod/discord/client-secret',
@@ -259,6 +261,26 @@ describe('ArcTeamManagerStack', () => {
     for (const [, resource] of resourceEntries(template)) {
       expect(forbiddenTypes.has(resource.Type)).toBe(false);
     }
+  });
+
+  it('schedules the weekly role drift audit on the existing Lambda', () => {
+    template.hasResourceProperties('AWS::Events::Rule', {
+      ScheduleExpression: 'rate(7 days)',
+      State: 'ENABLED',
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Arn: Match.anyValue(),
+          Id: Match.anyValue(),
+        }),
+      ]),
+    });
+  });
+
+  it('accepts only known stages and rejects typos or aliases', () => {
+    expect(parseStage(undefined)).toBe(Stage.Prod);
+    expect(parseStage('prod')).toBe(Stage.Prod);
+    expect(() => parseStage('production')).toThrow(/Unsupported stage "production"/);
+    expect(() => parseStage('prdo')).toThrow(/supported stages: prod/);
   });
 
   it('keeps custom domain and certificate paired', () => {

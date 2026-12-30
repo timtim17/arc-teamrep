@@ -13,24 +13,25 @@ The production environment is a single stack, `ArcTeamManager-prod`, deployed to
 - AWS CLI credentials with permission to deploy the stack in account `267253737119` (or the target account) and region `us-east-2`.
 - CDK bootstrapped in the target account/region (`cdk bootstrap aws://<account>/us-east-2`) if not already done.
 - Discord application OAuth redirect URI set to `<PUBLIC_APP_URL>/api/auth/discord/callback` (for the production custom domain, `https://teamrep.arc-r.org/api/auth/discord/callback`).
-- Discord bot has `Manage Roles` and its role is above the `Team Rep` and `POC` roles.
+- Discord bot has `Manage Roles` and its role is above the `Team Rep` and `POC` roles. It also needs `Send Messages` permission in the audit report channel.
 
 ## 2. Create SSM SecureString Parameters
 
 Create these parameters in `us-east-2` as `SecureString` values using the AWS-managed key (`alias/aws/ssm`, the default) and standard tier. Use the exact names below; CDK passes these names to the Lambda and grants `ssm:GetParameter` only on them.
 
-| Parameter name | Value |
-| --- | --- |
-| `/arc-team-manager/prod/discord/client-id` | Discord application/client ID |
-| `/arc-team-manager/prod/discord/client-secret` | Discord OAuth client secret |
-| `/arc-team-manager/prod/discord/bot-token` | Discord bot token |
-| `/arc-team-manager/prod/discord/guild-id` | Production Discord guild ID |
-| `/arc-team-manager/prod/discord/operator-role-id` | Operator role ID |
-| `/arc-team-manager/prod/discord/server-dev-role-id` | Server Dev role ID |
-| `/arc-team-manager/prod/discord/team-rep-role-id` | Team Rep role ID |
-| `/arc-team-manager/prod/discord/poc-role-id` | POC role ID |
-| `/arc-team-manager/prod/jwt-secret` | Random secret, at least 32 characters |
-| `/arc-team-manager/prod/csrf-secret` | Random secret, at least 32 characters |
+| Parameter name                                      | Value                                            |
+| --------------------------------------------------- | ------------------------------------------------ |
+| `/arc-team-manager/prod/discord/client-id`          | Discord application/client ID                    |
+| `/arc-team-manager/prod/discord/client-secret`      | Discord OAuth client secret                      |
+| `/arc-team-manager/prod/discord/bot-token`          | Discord bot token                                |
+| `/arc-team-manager/prod/discord/guild-id`           | Production Discord guild ID                      |
+| `/arc-team-manager/prod/discord/operator-role-id`   | Operator role ID                                 |
+| `/arc-team-manager/prod/discord/server-dev-role-id` | Server Dev role ID                               |
+| `/arc-team-manager/prod/discord/team-rep-role-id`   | Team Rep role ID                                 |
+| `/arc-team-manager/prod/discord/poc-role-id`        | POC role ID                                      |
+| `/arc-team-manager/prod/discord/audit-channel-id`   | Discord channel ID for weekly role drift reports |
+| `/arc-team-manager/prod/jwt-secret`                 | Random secret, at least 32 characters            |
+| `/arc-team-manager/prod/csrf-secret`                | Random secret, at least 32 characters            |
 
 Example AWS CLI commands (`--region us-east-2` on every command):
 
@@ -49,7 +50,7 @@ The public URL parameter `/arc-team-manager/prod/public-app-url` is a plain `Str
 
 CDK defaults (`packages/infra/cdk.json` and `bin/app.ts`):
 
-- `stage`: `prod`
+- `stage`: `prod` (only supported value; unknown stages and typos are rejected during synth/startup)
 - `projectName`: `arc-team-manager`
 - `customDomain`: `teamrep.arc-r.org`
 - `certificateArn`: existing ACM certificate ARN in `us-east-1`
@@ -122,7 +123,47 @@ Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainNa
 
 10. **Audit logs**: check the `/aws/lambda/arc-team-manager-prod-api` log group for structured `level: "AUDIT"` entries and no secret values.
 
-## 5. GitHub Actions Continuous Deployment
+## 5. Initial Data Load and Role Audit
+
+The seed script imports teams, Team Reps and POCs from a CSV export of the Google Sheet. Use the canonical header:
+
+```csv
+team_name,team_key,rep_usernames,poc_usernames
+Team A,team-a-code,rep_username,"poc_one; poc_two"
+```
+
+- `team_key` is optional; a key is generated when omitted.
+- Separate multiple usernames with semicolons, or use commas inside a quoted field.
+- Usernames must match Discord usernames exactly; unmatched names and conflicts are flagged and skipped.
+- Run from the repository root with the same environment your backend uses (including live Discord credentials and DynamoDB table names for production).
+
+```bash
+# Print the header template
+bun run packages/backend/scripts/seed.ts --template
+
+# Dry run (default): no writes, prints planned actions and unmatched usernames
+bun run packages/backend/scripts/seed.ts --csv /path/to/teams.csv
+
+# Write teams and memberships to DynamoDB only (Discord roles untouched)
+bun run packages/backend/scripts/seed.ts --csv /path/to/teams.csv --apply
+
+# Also sync Team Rep/POC Discord roles for affected users (optional)
+bun run packages/backend/scripts/seed.ts --csv /path/to/teams.csv --apply --sync
+```
+
+Compare DynamoDB memberships with Discord roles at any time:
+
+```bash
+# Report-only drift check (exits nonzero if drift exists)
+bun run packages/backend/scripts/audit-roles.ts
+
+# Reconcile missing/unexpected Team Rep and POC roles
+bun run packages/backend/scripts/audit-roles.ts --fix
+```
+
+In production, an EventBridge rule runs the same audit weekly on the existing Lambda and posts a summary to the Discord channel configured by `/arc-team-manager/prod/discord/audit-channel-id` when drift is found.
+
+## 6. GitHub Actions Continuous Deployment
 
 `.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. A `deploy` job in the same workflow depends on all three CI jobs (`needs: [checks, e2e, emulator]`), only runs on `main`, downloads the frontend build artifact, and deploys to production automatically through the GitHub `production` environment. On `main`, superseded runs are not cancelled mid-deploy.
 

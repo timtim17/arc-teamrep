@@ -1,13 +1,13 @@
 import { useState } from 'preact/hooks';
 import { apiFetch } from '../api';
+import { useTranslation } from '../i18n';
 import type { DiscordSyncResult } from '@arc-team-manager/shared';
 
 export default function SelfRemovePOC() {
+  const { t } = useTranslation();
   const [removing, setRemoving] = useState(false);
   const [done, setDone] = useState(false);
-  const [doneMessage, setDoneMessage] = useState(
-    'Your Point of Contact role has been removed. Refresh to update your session view.',
-  );
+  const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function handleRemove() {
@@ -20,26 +20,20 @@ export default function SelfRemovePOC() {
         sync?: DiscordSyncResult;
       }>('/api/roles/poc/remove', { method: 'POST' });
       if (data.sync && !data.sync.ok) {
-        setDoneMessage(
-          `Database updated, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}. You can retry from the team page.`,
-        );
+        setDoneMessage(t('selfRemove.syncFailed', { error: data.sync.error ?? 'unknown error' }));
       } else if (data.keptTeamIds && data.keptTeamIds.length > 0) {
-        setDoneMessage(
-          'Removed your POC membership from other teams. You keep POC membership on teams where you are Team Rep.',
-        );
+        setDoneMessage(t('selfRemove.keptTeams'));
       }
       setDone(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove POC role');
+      setError(err instanceof Error ? err.message : t('selfRemove.failed'));
     } finally {
       setRemoving(false);
     }
   }
 
   if (done) {
-    return (
-      <p class="arc-alert arc-alert-success">{doneMessage}</p>
-    );
+    return <p class="arc-alert arc-alert-success">{doneMessage ?? t('selfRemove.defaultDone')}</p>;
   }
 
   return (
@@ -51,7 +45,7 @@ export default function SelfRemovePOC() {
         disabled={removing}
         onClick={() => void handleRemove()}
       >
-        {removing ? 'Removing...' : 'Remove My Point of Contact Role'}
+        {removing ? t('selfRemove.removing') : t('selfRemove.button')}
       </button>
     </div>
   );

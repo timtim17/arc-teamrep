@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'preact/hooks';
-import { apiFetch } from '../api';
-import type { DiscordSyncResult, TeamMembership, TeamRoleStatus } from '@arc-team-manager/shared';
+import { ApiError, apiFetch } from '../api';
+import { useTranslation } from '../i18n';
+import type {
+  DiscordSyncResult,
+  PocCandidate,
+  TeamMembership,
+  TeamRoleStatus,
+} from '@arc-team-manager/shared';
 
 interface POCManagerProps {
   teamKey: string;
 }
 
 export default function POCManager({ teamKey }: POCManagerProps) {
+  const { t, locale } = useTranslation();
   const [pocs, setPocs] = useState<TeamMembership[]>([]);
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(true);
@@ -15,16 +22,19 @@ export default function POCManager({ teamKey }: POCManagerProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [syncWarning, setSyncWarning] = useState<string | null>(null);
   const [canManage, setCanManage] = useState(false);
+  const [candidates, setCandidates] = useState<PocCandidate[] | null>(null);
 
   async function loadPOCs() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<TeamRoleStatus>(`/api/teams/${encodeURIComponent(teamKey)}/status`);
+      const data = await apiFetch<TeamRoleStatus>(
+        `/api/teams/${encodeURIComponent(teamKey)}/status`,
+      );
       setPocs(data.pocs);
       setCanManage(data.canManagePOCs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load Points of Contact');
+      setError(err instanceof Error ? err.message : t('pocManager.failedLoad'));
     } finally {
       setLoading(false);
     }
@@ -34,8 +44,7 @@ export default function POCManager({ teamKey }: POCManagerProps) {
     void loadPOCs();
   }, [teamKey]);
 
-  async function handleAddPOC(e: Event) {
-    e.preventDefault();
+  async function submitPOC(confirmUserId?: string) {
     if (!username.trim()) return;
     setSubmitting(true);
     setError(null);
@@ -46,22 +55,34 @@ export default function POCManager({ teamKey }: POCManagerProps) {
         `/api/teams/${encodeURIComponent(teamKey)}/poc`,
         {
           method: 'POST',
-          body: JSON.stringify({ username: username.trim() }),
+          body: JSON.stringify({
+            username: username.trim(),
+            ...(confirmUserId ? { confirmUserId } : {}),
+          }),
         },
       );
-      setMessage(`Added ${username.trim()} as a Point of Contact.`);
+      setMessage(t('pocManager.added', { username: username.trim() }));
       if (data.sync && !data.sync.ok) {
-        setSyncWarning(
-          `Saved to the database, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}. Retry the action when ready.`,
-        );
+        setSyncWarning(t('pocManager.syncWarning', { error: data.sync.error ?? 'unknown error' }));
       }
       setUsername('');
+      setCandidates(null);
       await loadPOCs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add Point of Contact');
+      if (err instanceof ApiError && err.code === 'USERNAME_CONFIRMATION_REQUIRED') {
+        const payload = err.data as { candidates?: PocCandidate[] };
+        setCandidates(payload.candidates ?? []);
+      } else {
+        setError(err instanceof Error ? err.message : t('pocManager.failedAdd'));
+      }
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleAddPOC(e: Event) {
+    e.preventDefault();
+    await submitPOC();
   }
 
   async function handleRemovePOC(userId: string, displayName?: string) {
@@ -73,53 +94,92 @@ export default function POCManager({ teamKey }: POCManagerProps) {
         `/api/teams/${encodeURIComponent(teamKey)}/poc/${encodeURIComponent(userId)}`,
         { method: 'DELETE' },
       );
-      setMessage(`Removed ${displayName ?? userId} from Points of Contact.`);
+      setMessage(t('pocManager.removed', { username: displayName ?? userId }));
       if (data.sync && !data.sync.ok) {
-        setSyncWarning(
-          `Saved to the database, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}. Retry the action when ready.`,
-        );
+        setSyncWarning(t('pocManager.syncWarning', { error: data.sync.error ?? 'unknown error' }));
       }
       await loadPOCs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove Point of Contact');
+      setError(err instanceof Error ? err.message : t('pocManager.failedRemove'));
     }
   }
 
-  if (loading) return <div class="arc-card"><p class="arc-muted">Loading POCs...</p></div>;
+  if (loading) {
+    return (
+      <div class="arc-card">
+        <p class="arc-muted">{t('common.loading')}</p>
+      </div>
+    );
+  }
+
+  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
 
   return (
     <div class="arc-card">
-      <h2>Point of Contact Management</h2>
-      <p class="arc-muted">
-        Add Discord members by username to grant them the Point of Contact role for your team.
-      </p>
+      <h2>{t('pocManager.title')}</h2>
+      <p class="arc-muted">{t('pocManager.subtitle')}</p>
 
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
       {message && <p class="arc-alert arc-alert-success">{message}</p>}
       {syncWarning && <p class="arc-alert arc-alert-error">{syncWarning}</p>}
 
       {!canManage ? (
-        <p class="arc-alert arc-alert-error">
-          Only a Team Rep or Operator can manage Points of Contact for this team.
-        </p>
+        <p class="arc-alert arc-alert-error">{t('pocManager.onlyManager')}</p>
       ) : (
         <>
           <form onSubmit={handleAddPOC} class="arc-inline-form">
             <input
               type="text"
               value={username}
-              onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
-              placeholder="Discord username (e.g. student_member)"
+              onInput={(e) => {
+                setUsername((e.target as HTMLInputElement).value);
+                setCandidates(null);
+              }}
+              placeholder={t('pocManager.placeholder')}
               required
               class="arc-input"
             />
             <button type="submit" disabled={submitting} class="arc-btn arc-btn-primary">
-              {submitting ? 'Adding...' : 'Add POC'}
+              {submitting ? t('pocManager.adding') : t('pocManager.add')}
             </button>
           </form>
 
+          {candidates && (
+            <div class="arc-alert arc-alert-error" role="alert">
+              <p>{t('pocManager.confirmIntro', { username: username.trim() })}</p>
+              {candidates.length === 0 ? (
+                <p>{t('pocManager.noCandidates')}</p>
+              ) : (
+                <ul class="arc-list">
+                  {candidates.map((candidate) => (
+                    <li key={candidate.userId} class="arc-list-item">
+                      <div>
+                        <strong>{candidate.username}</strong>
+                        {candidate.globalName && (
+                          <span class="arc-meta"> ({candidate.globalName})</span>
+                        )}
+                        <div class="arc-meta">ID: {candidate.userId}</div>
+                      </div>
+                      <button
+                        type="button"
+                        class="arc-btn arc-btn-primary"
+                        disabled={submitting}
+                        onClick={() => void submitPOC(candidate.userId)}
+                      >
+                        {t('pocManager.addMember')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button type="button" class="arc-btn" onClick={() => setCandidates(null)}>
+                {t('pocManager.cancel')}
+              </button>
+            </div>
+          )}
+
           {pocs.length === 0 ? (
-            <p class="arc-muted">No Points of Contact assigned to this team yet.</p>
+            <p class="arc-muted">{t('pocManager.none')}</p>
           ) : (
             <ul class="arc-list">
               {pocs.map((poc) => (
@@ -128,11 +188,14 @@ export default function POCManager({ teamKey }: POCManagerProps) {
                     <strong>{poc.username || poc.userId}</strong>
                     {poc.isTeamRep && (
                       <span class="arc-badge arc-badge-rep" style="margin-left: 0.5rem;">
-                        Team Rep
+                        {t('common.teamRep')}
                       </span>
                     )}
                     <div class="arc-meta">
-                      ID: {poc.userId} · Added {new Date(poc.addedAt).toLocaleDateString()}
+                      {t('pocManager.meta', {
+                        id: poc.userId,
+                        date: new Date(poc.addedAt).toLocaleDateString(dateLocale),
+                      })}
                     </div>
                   </div>
                   {!poc.isTeamRep && (
@@ -141,7 +204,7 @@ export default function POCManager({ teamKey }: POCManagerProps) {
                       class="arc-btn arc-btn-danger"
                       onClick={() => void handleRemovePOC(poc.userId, poc.username)}
                     >
-                      Remove
+                      {t('pocManager.remove')}
                     </button>
                   )}
                 </li>

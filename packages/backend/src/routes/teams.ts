@@ -20,7 +20,7 @@ import {
 } from '../lib/roles';
 import { getDataStore } from '../lib/store';
 import { completePendingTransfer } from '../lib/transfers';
-import type { PendingTransfer, Team, TransferInitiation } from '../lib/types';
+import type { DiscordMember, PendingTransfer, Team, TransferInitiation } from '../lib/types';
 
 const TRANSFER_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 
@@ -249,7 +249,36 @@ teamRoutes.post('/:key/poc', async (c) => {
     throw new ValidationError(parsed.error.issues[0]?.message ?? 'Discord username is required');
   }
 
-  const target = await discord.findMemberByUsername(parsed.data.username);
+  let target: DiscordMember | null = null;
+  if (parsed.data.confirmUserId) {
+    target = await discord.getMemberById(parsed.data.confirmUserId);
+    if (!target) {
+      throw new NotFoundError('The selected Discord member was not found in the server');
+    }
+  } else {
+    const normalized = parsed.data.username.trim().replace(/^@/, '').toLowerCase();
+    const matches = await discord.searchMembers(parsed.data.username);
+    const exact = matches.find(
+      (member) => member.username.trim().replace(/^@/, '').toLowerCase() === normalized,
+    );
+    if (!exact && matches.length > 0) {
+      return c.json(
+        {
+          error: `No exact Discord username match for "${parsed.data.username}". Confirm which member to add.`,
+          code: 'USERNAME_CONFIRMATION_REQUIRED',
+          candidates: matches.slice(0, 5).map((member) => ({
+            userId: member.userId,
+            username: member.username,
+            globalName: member.globalName ?? null,
+            avatar: member.avatar ?? null,
+          })),
+        },
+        409,
+      );
+    }
+    target = exact ?? null;
+  }
+
   if (!target) {
     throw new NotFoundError(`Discord user "${parsed.data.username}" was not found in the server`);
   }

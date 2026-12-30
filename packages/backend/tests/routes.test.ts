@@ -165,9 +165,7 @@ describe('Hono routes via app.request()', () => {
       body: JSON.stringify({ userId: OPERATOR_ID }),
     });
     expect(loginRes.status).toBe(200);
-    const sessionCookie = loginRes.headers
-      .getSetCookie()
-      .find((c) => c.startsWith('arc_session='));
+    const sessionCookie = loginRes.headers.getSetCookie().find((c) => c.startsWith('arc_session='));
     expect(sessionCookie).toContain('HttpOnly');
     expect(sessionCookie).toContain('SameSite=Lax');
     expect(sessionCookie).toContain('Path=/');
@@ -331,6 +329,48 @@ describe('Hono routes via app.request()', () => {
     expect(repSelfRemoveRes.status).toBe(403);
   });
 
+  it('requires confirmation for fuzzy Discord username matches before adding a POC', async () => {
+    const operator = new TestClient();
+    await operator.login(OPERATOR_ID);
+    const team = await createTeam(operator, 'Fuzzy Match Team');
+
+    const rep = new TestClient();
+    await rep.login(REP_ID);
+    await rep.request(`/api/teams/${team.key}/acquire`, { method: 'POST' });
+
+    const { res: confirmRes, data: confirm } = await rep.json<{
+      code: string;
+      candidates: Array<{ userId: string; username: string }>;
+    }>(`/api/teams/${team.key}/poc`, {
+      method: 'POST',
+      body: JSON.stringify({ username: 'student' }),
+    });
+    expect(confirmRes.status).toBe(409);
+    expect(confirm.code).toBe('USERNAME_CONFIRMATION_REQUIRED');
+    expect(confirm.candidates.map((candidate) => candidate.userId)).toContain(STUDENT_ID);
+
+    const { data: before } = await rep.json<{ pocs: Array<{ userId: string }> }>(
+      `/api/teams/${team.key}/status`,
+    );
+    expect(before.pocs.some((poc) => poc.userId === STUDENT_ID)).toBe(false);
+
+    const { res: addRes, data: add } = await rep.json<{ poc: { userId: string } }>(
+      `/api/teams/${team.key}/poc`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ username: 'student', confirmUserId: STUDENT_ID }),
+      },
+    );
+    expect(addRes.status).toBe(201);
+    expect(add.poc.userId).toBe(STUDENT_ID);
+
+    const { res: missingRes } = await rep.json(`/api/teams/${team.key}/poc`, {
+      method: 'POST',
+      body: JSON.stringify({ username: 'nobody_at_all' }),
+    });
+    expect(missingRes.status).toBe(404);
+  });
+
   it('supports transfer initiation, token redemption, and read-only transfer lookups', async () => {
     const operator = new TestClient();
     await operator.login(OPERATOR_ID);
@@ -340,9 +380,7 @@ describe('Hono routes via app.request()', () => {
     await rep.login(REP_ID);
     await rep.request(`/api/teams/${team.key}/acquire`, { method: 'POST' });
 
-    const { res: emptyRes, data: rawEmpty } = await rep.json(
-      `/api/teams/${team.key}/transfer`,
-    );
+    const { res: emptyRes, data: rawEmpty } = await rep.json(`/api/teams/${team.key}/transfer`);
     const empty = activeTransferResponseSchema.parse(rawEmpty);
     expect(emptyRes.status).toBe(200);
     expect(empty.transfer).toBeNull();
@@ -439,9 +477,7 @@ describe('Hono routes via app.request()', () => {
         jwtSecret: 'dev-only-jwt-secret-change-in-production-32bytes',
       }),
     ).toThrow(/JWT_SECRET/);
-    expect(() => assertProductionConfig({ ...prod, jwtSecret: 'too-short' })).toThrow(
-      /JWT_SECRET/,
-    );
+    expect(() => assertProductionConfig({ ...prod, jwtSecret: 'too-short' })).toThrow(/JWT_SECRET/);
     expect(() => assertProductionConfig(prod)).not.toThrow();
 
     const prevNodeEnv = process.env.NODE_ENV;

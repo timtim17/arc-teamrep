@@ -4,6 +4,7 @@ import type { TransferInviteInfo } from '@arc-team-manager/shared';
 import { apiFetch } from '../api';
 import { AuthGuard } from '../components/AuthGuard';
 import TransferForm from '../components/TransferForm';
+import { useTranslation } from '../i18n';
 
 function TransferAcceptContent({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
@@ -33,10 +34,12 @@ function TransferAcceptContent({ token }: { token: string }) {
     };
   }, [token]);
 
+  const { t } = useTranslation();
+
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">Loading transfer link...</p>
+        <p class="arc-muted">{t('transfer.loadingLink')}</p>
       </div>
     );
   }
@@ -44,8 +47,8 @@ function TransferAcceptContent({ token }: { token: string }) {
   if (invalid || !invite) {
     return (
       <div class="arc-card">
-        <h2>Transfer Link Invalid or Expired</h2>
-        <p class="arc-muted">Ask your current Team Rep to generate a new transfer link.</p>
+        <h2>{t('transfer.invalidTitle')}</h2>
+        <p class="arc-muted">{t('transfer.invalidBody')}</p>
       </div>
     );
   }
@@ -63,11 +66,12 @@ function TransferAcceptContent({ token }: { token: string }) {
 export function TransferAcceptPage() {
   const params = useParams<{ token: string }>();
   const token = params.token ?? '';
+  const { t } = useTranslation();
 
   return (
     <div class="page-container">
       <a href="/" class="back-link">
-        &larr; Back to Dashboard
+        &larr; {t('common.backDashboard')}
       </a>
       <AuthGuard>
         <TransferAcceptContent token={token} />

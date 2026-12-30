@@ -40,8 +40,12 @@ export interface RunSeedOptions {
   store: DataStore;
   discord: DiscordClient;
   apply: boolean;
+  /** Also sync Discord roles after writing memberships. Off by default. */
+  sync?: boolean;
   log?: (line: string) => void;
 }
+
+export const SEED_CSV_HEADER = 'team_name,team_key,rep_usernames,poc_usernames';
 
 /** Minimal RFC-4180-style CSV parser supporting quoted fields and embedded newlines. */
 export function parseCsv(text: string): string[][] {
@@ -91,13 +95,8 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((cells) => cells.some((cell) => cell.trim().length > 0));
 }
 
-function normalizeHeader(header: string): string {
-  return header
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-}
+const REQUIRED_HEADERS = ['team_name', 'rep_usernames', 'poc_usernames'] as const;
+const OPTIONAL_HEADERS = ['team_key'] as const;
 
 function normalizeUsername(raw: string): string {
   return raw.trim().replace(/^@+/, '').trim();
@@ -116,49 +115,30 @@ export function parseSeedCsv(csvText: string): ParsedSeedRow[] {
     throw new Error('CSV is empty');
   }
 
-  const headers = rows[0].map(normalizeHeader);
-  const teamNameIndex = headers.findIndex(
-    (header) =>
-      header === 'team' ||
-      header === 'name' ||
-      header === 'school' ||
-      header === 'team_name' ||
-      header === 'teamname' ||
-      header === 'organization',
-  );
-  const teamKeyIndex = headers.findIndex(
-    (header) =>
-      header === 'key' ||
-      header === 'code' ||
-      header === 'team_key' ||
-      header === 'team_code' ||
-      header === 'url_key' ||
-      header === 'team_url_key',
-  );
-  const repIndexes = headers
-    .map((header, index) => ({ header, index }))
-    .filter(
-      ({ header }) =>
-        header.includes('rep') ||
-        header.includes('representative'),
-    )
-    .map(({ index }) => index);
-  const pocIndexes = headers
-    .map((header, index) => ({ header, index }))
-    .filter(
-      ({ header }) =>
-        !header.includes('count') &&
-        (header.startsWith('poc') ||
-          header.includes('point_of_contact') ||
-          header.includes('point_of_contacts')),
-    )
-    .map(({ index }) => index);
-
-  if (teamNameIndex === -1) {
+  const headers = rows[0].map((header) => header.trim().toLowerCase());
+  const allowedHeaders = new Set<string>([...REQUIRED_HEADERS, ...OPTIONAL_HEADERS]);
+  const duplicates = headers.filter((header, index) => headers.indexOf(header) !== index);
+  if (duplicates.length > 0) {
+    throw new Error(`CSV has duplicate column(s): ${Array.from(new Set(duplicates)).join(', ')}`);
+  }
+  const unknown = headers.filter((header) => !allowedHeaders.has(header));
+  if (unknown.length > 0) {
     throw new Error(
-      'CSV must include a team name column (e.g. Team, Team Name, or Name)',
+      `CSV has unsupported column(s): ${unknown.join(', ')}. Expected header: ${SEED_CSV_HEADER}`,
     );
   }
+  const missing = REQUIRED_HEADERS.filter((header) => !headers.includes(header));
+  if (missing.length > 0) {
+    throw new Error(
+      `CSV is missing required column(s): ${missing.join(', ')}. Expected header: ${SEED_CSV_HEADER}`,
+    );
+  }
+
+  const column = (name: string) => headers.indexOf(name);
+  const teamNameIndex = column('team_name');
+  const teamKeyIndex = column('team_key');
+  const repIndex = column('rep_usernames');
+  const pocIndex = column('poc_usernames');
 
   const parsed: ParsedSeedRow[] = [];
   for (let i = 1; i < rows.length; i += 1) {
@@ -166,12 +146,8 @@ export function parseSeedCsv(csvText: string): ParsedSeedRow[] {
     const teamName = (cells[teamNameIndex] ?? '').trim();
     if (!teamName) continue;
 
-    const repUsernames = Array.from(
-      new Set(repIndexes.flatMap((index) => parseUsernameCell(cells[index] ?? ''))),
-    );
-    const pocUsernames = Array.from(
-      new Set(pocIndexes.flatMap((index) => parseUsernameCell(cells[index] ?? ''))),
-    );
+    const repUsernames = Array.from(new Set(parseUsernameCell(cells[repIndex] ?? '')));
+    const pocUsernames = Array.from(new Set(parseUsernameCell(cells[pocIndex] ?? '')));
     const teamKey = teamKeyIndex >= 0 ? normalizeUsername(cells[teamKeyIndex] ?? '') : '';
 
     parsed.push({
@@ -194,17 +170,17 @@ async function resolveExactGuildMember(
   if (!normalized) return null;
   if (cache.has(normalized)) return cache.get(normalized) ?? null;
 
-  const member = await discord.findMemberByUsername(normalized);
+  const matches = await discord.searchMembers(normalized);
   const exact =
-    member && member.username.trim().replace(/^@+/, '').toLowerCase() === normalized
-      ? member
-      : null;
+    matches.find(
+      (member) => member.username.trim().replace(/^@+/, '').toLowerCase() === normalized,
+    ) ?? null;
   cache.set(normalized, exact);
   return exact;
 }
 
 export async function runSeed(options: RunSeedOptions): Promise<SeedReport> {
-  const { csvText, store, discord, apply } = options;
+  const { csvText, store, discord, apply, sync = false } = options;
   const log = options.log ?? (() => undefined);
   const rows = parseSeedCsv(csvText);
   const report: SeedReport = {
@@ -338,17 +314,11 @@ export async function runSeed(options: RunSeedOptions): Promise<SeedReport> {
     }
   }
 
-  if (apply && affectedUsers.size > 0) {
-    report.syncResults = await syncUsersDiscordRoles(
-      discord,
-      store,
-      Array.from(affectedUsers),
-    );
+  if (apply && sync && affectedUsers.size > 0) {
+    report.syncResults = await syncUsersDiscordRoles(discord, store, Array.from(affectedUsers));
     for (const sync of report.syncResults) {
       if (!sync.ok) {
-        log(
-          `[sync-failed] user ${sync.userId}: ${sync.error ?? 'unknown error'} (can be retried)`,
-        );
+        log(`[sync-failed] user ${sync.userId}: ${sync.error ?? 'unknown error'} (can be retried)`);
       }
     }
   }
@@ -358,10 +328,14 @@ export async function runSeed(options: RunSeedOptions): Promise<SeedReport> {
 
 function usage(): string {
   return [
-    'Usage: bun run seed -- --csv <path> [--apply]',
+    'Usage: bun run seed -- --csv <path> [--apply] [--sync] [--template]',
+    '',
+    `CSV header: ${SEED_CSV_HEADER}`,
+    'Separate multiple usernames with semicolons or commas inside a quoted field.',
     '',
     'Imports teams, Team Reps, and POCs from a Google Sheet CSV export.',
-    'Defaults to dry-run mode; pass --apply to write changes to DynamoDB and sync Discord roles.',
+    'Defaults to dry-run mode; pass --apply to write changes to DynamoDB.',
+    'Discord role sync is off by default; pass --sync with --apply to update roles.',
     'Usernames that do not match a guild member exactly are flagged and skipped.',
   ].join('\n');
 }
@@ -370,11 +344,17 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   let csvPath = '';
   let apply = false;
+  let sync = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === '--apply') {
+    if (arg === '--template') {
+      console.log(SEED_CSV_HEADER);
+      process.exit(0);
+    } else if (arg === '--apply') {
       apply = true;
+    } else if (arg === '--sync') {
+      sync = true;
     } else if (arg === '--csv' || arg === '-c') {
       csvPath = args[i + 1] ?? '';
       i += 1;
@@ -398,6 +378,7 @@ if (import.meta.main) {
       store: getDataStore(),
       discord: getDiscordClient(),
       apply,
+      sync,
       log: (line) => console.log(line),
     });
 
@@ -416,9 +397,7 @@ if (import.meta.main) {
     if (report.conflicts.length > 0) {
       console.log(`Conflicts/warnings: ${report.conflicts.length}`);
       for (const conflict of report.conflicts) {
-        console.log(
-          `  - row ${conflict.rowNumber} [${conflict.teamName}]: ${conflict.message}`,
-        );
+        console.log(`  - row ${conflict.rowNumber} [${conflict.teamName}]: ${conflict.message}`);
       }
     }
     const failedSyncs = report.syncResults.filter((sync) => !sync.ok);

@@ -32,7 +32,6 @@ export default defineConfig({
       DATA_STORE_MODE: 'memory',
       DISCORD_API_MODE: 'mock',
       PUBLIC_APP_URL: baseURL,
-      STAGE: 'test',
       NODE_ENV: 'test',
     },
   },

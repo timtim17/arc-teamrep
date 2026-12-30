@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useParams, useSearch } from 'wouter-preact';
-import type {
-  TeamRoleStatus,
-  TransferInitiation,
-} from '@arc-team-manager/shared';
+import type { TeamRoleStatus, TransferInitiation } from '@arc-team-manager/shared';
 import { apiFetch } from '../api';
 import { AuthGuard } from '../components/AuthGuard';
 import TransferForm from '../components/TransferForm';
+import { useTranslation } from '../i18n';
 
 function TransferPageContent({ teamKey, token }: { teamKey: string; token?: string }) {
   const [loading, setLoading] = useState(true);
@@ -49,10 +47,12 @@ function TransferPageContent({ teamKey, token }: { teamKey: string; token?: stri
     };
   }, [teamKey, token]);
 
+  const { t } = useTranslation();
+
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">Loading transfer details...</p>
+        <p class="arc-muted">{t('transfer.loadingDetails')}</p>
       </div>
     );
   }
@@ -73,11 +73,12 @@ export function TransferPage() {
   const teamKey = params.key ?? '';
   const search = useSearch();
   const token = new URLSearchParams(search).get('token') ?? undefined;
+  const { t } = useTranslation();
 
   return (
     <div class="page-container">
       <a href="/" class="back-link">
-        &larr; Back to Dashboard
+        &larr; {t('common.backDashboard')}
       </a>
       <AuthGuard>
         <TransferPageContent teamKey={teamKey} token={token} />

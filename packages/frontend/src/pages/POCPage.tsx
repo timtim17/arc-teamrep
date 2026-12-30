@@ -1,15 +1,17 @@
 import { useParams } from 'wouter-preact';
 import { AuthGuard } from '../components/AuthGuard';
 import POCManager from '../components/POCManager';
+import { useTranslation } from '../i18n';
 
 export function POCPage() {
   const params = useParams<{ key: string }>();
   const teamKey = params.key ?? '';
+  const { t } = useTranslation();
 
   return (
     <div class="page-container">
       <a href="/" class="back-link">
-        &larr; Back to Dashboard
+        &larr; {t('common.backDashboard')}
       </a>
       <AuthGuard>
         <POCManager teamKey={teamKey} />

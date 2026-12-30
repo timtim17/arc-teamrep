@@ -11,12 +11,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { assertProductionConfig, getConfig } from './config';
 import { ConflictError, ForbiddenError, NotFoundError } from './errors';
-import type {
-  PendingTransfer,
-  Team,
-  TeamMembership,
-  TeamMembershipInput,
-} from './types';
+import type { PendingTransfer, Team, TeamMembership, TeamMembershipInput } from './types';
 
 export interface DataStore {
   createTeam(team: Team): Promise<Team>;
@@ -28,14 +23,11 @@ export interface DataStore {
   getMembership(teamId: string, userId: string): Promise<TeamMembership | null>;
   listMembershipsByTeam(teamId: string): Promise<TeamMembership[]>;
   listMembershipsByUser(userId: string): Promise<TeamMembership[]>;
+  listAllMemberships(): Promise<TeamMembership[]>;
   /** Conditional write: succeeds only if the team currently has no Team Rep. */
   acquireTeamRep(input: TeamMembershipInput): Promise<TeamMembership>;
   /** Conditional write: succeeds only if `fromUserId` is still the current Team Rep. */
-  transferTeamRep(
-    teamId: string,
-    fromUserId: string,
-    incoming: TeamMembershipInput,
-  ): Promise<void>;
+  transferTeamRep(teamId: string, fromUserId: string, incoming: TeamMembershipInput): Promise<void>;
   addPOCMembership(input: TeamMembershipInput): Promise<TeamMembership>;
   /** Removes POC membership unless the user is still Team Rep for this team. */
   removePOCMembership(teamId: string, userId: string): Promise<boolean>;
@@ -143,6 +135,14 @@ export class MemoryDataStore implements DataStore {
     return results.sort((a, b) => a.teamId.localeCompare(b.teamId));
   }
 
+  async listAllMemberships(): Promise<TeamMembership[]> {
+    const all: TeamMembership[] = [];
+    for (const teamMap of this.membershipsByTeam.values()) {
+      all.push(...teamMap.values());
+    }
+    return all.sort((a, b) => a.teamId.localeCompare(b.teamId) || a.userId.localeCompare(b.userId));
+  }
+
   async acquireTeamRep(input: TeamMembershipInput): Promise<TeamMembership> {
     const team = this.teamsById.get(input.teamId);
     if (!team) {
@@ -158,12 +158,7 @@ export class MemoryDataStore implements DataStore {
 
     const now = input.updatedAt ?? new Date().toISOString();
     const existing = teamMap.get(input.userId) ?? null;
-    const membership = buildMembership(
-      input,
-      { isTeamRep: true, isPOC: true },
-      existing,
-      now,
-    );
+    const membership = buildMembership(input, { isTeamRep: true, isPOC: true }, existing, now);
     teamMap.set(input.userId, membership);
     team.teamRepUserId = input.userId;
     return membership;
@@ -400,6 +395,26 @@ export class DynamoDataStore implements DataStore {
     );
     const items = (res.Items as TeamMembership[] | undefined) ?? [];
     return items.sort((a, b) => a.teamId.localeCompare(b.teamId));
+  }
+
+  async listAllMemberships(): Promise<TeamMembership[]> {
+    const items: TeamMembership[] = [];
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const res = await this.docClient.send(
+        new ScanCommand({
+          TableName: this.teamsTableName,
+          FilterExpression: 'begins_with(sk, :prefix)',
+          ExpressionAttributeValues: { ':prefix': 'MEMBER#' },
+          ExclusiveStartKey: exclusiveStartKey,
+        }),
+      );
+      items.push(...((res.Items as TeamMembership[] | undefined) ?? []));
+      exclusiveStartKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (exclusiveStartKey);
+    return items.sort(
+      (a, b) => a.teamId.localeCompare(b.teamId) || a.userId.localeCompare(b.userId),
+    );
   }
 
   async acquireTeamRep(input: TeamMembershipInput): Promise<TeamMembership> {

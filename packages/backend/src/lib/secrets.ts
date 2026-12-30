@@ -22,6 +22,10 @@ export const SECRET_PARAMETER_MAPPINGS: readonly SecretParameterMapping[] = [
   },
   { envVar: 'DISCORD_TEAM_REP_ROLE_ID', parameterEnvVar: 'SSM_DISCORD_TEAM_REP_ROLE_ID_PARAM' },
   { envVar: 'DISCORD_POC_ROLE_ID', parameterEnvVar: 'SSM_DISCORD_POC_ROLE_ID_PARAM' },
+  {
+    envVar: 'DISCORD_AUDIT_CHANNEL_ID',
+    parameterEnvVar: 'SSM_DISCORD_AUDIT_CHANNEL_ID_PARAM',
+  },
   { envVar: 'JWT_SECRET', parameterEnvVar: 'SSM_JWT_SECRET_PARAM' },
   { envVar: 'CSRF_SECRET', parameterEnvVar: 'SSM_CSRF_SECRET_PARAM' },
 ] as const;
@@ -73,8 +77,8 @@ export async function loadSecretsFromSsm(
     );
   }
 
-  const configuredEntries = SECRET_PARAMETER_MAPPINGS.filter(
-    (mapping) => Boolean(env[mapping.parameterEnvVar]),
+  const configuredEntries = SECRET_PARAMETER_MAPPINGS.filter((mapping) =>
+    Boolean(env[mapping.parameterEnvVar]),
   ).map((mapping) => ({
     envVar: mapping.envVar,
     parameterName: env[mapping.parameterEnvVar]!,

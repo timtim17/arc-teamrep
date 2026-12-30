@@ -21,9 +21,11 @@ export interface DiscordClient {
   exchangeCode(code: string): Promise<DiscordOAuthTokens>;
   getAuthenticatedMember(accessToken: string): Promise<DiscordMember>;
   getMemberById(userId: string): Promise<DiscordMember | null>;
-  findMemberByUsername(username: string): Promise<DiscordMember | null>;
+  searchMembers(query: string): Promise<DiscordMember[]>;
+  listMembers(): Promise<DiscordMember[]>;
   addRole(userId: string, roleId: string): Promise<void>;
   removeRole(userId: string, roleId: string): Promise<void>;
+  sendChannelMessage(channelId: string, content: string): Promise<void>;
 }
 
 function getHttpStatus(err: unknown): number | undefined {
@@ -106,7 +108,10 @@ export class LiveDiscordClient implements DiscordClient {
         scope: data.scope,
       };
     } catch (err) {
-      throw new ExternalServiceError('Failed to exchange Discord OAuth code', getHttpStatus(err) ?? 502);
+      throw new ExternalServiceError(
+        'Failed to exchange Discord OAuth code',
+        getHttpStatus(err) ?? 502,
+      );
     }
   }
 
@@ -122,7 +127,10 @@ export class LiveDiscordClient implements DiscordClient {
 
       return toDiscordMember(user, member?.roles ?? []);
     } catch (err) {
-      throw new ExternalServiceError('Failed to fetch Discord user profile', getHttpStatus(err) ?? 502);
+      throw new ExternalServiceError(
+        'Failed to fetch Discord user profile',
+        getHttpStatus(err) ?? 502,
+      );
     }
   }
 
@@ -136,13 +144,16 @@ export class LiveDiscordClient implements DiscordClient {
       return toDiscordMember(member.user, member.roles ?? []);
     } catch (err) {
       if (getHttpStatus(err) === 404) return null;
-      throw new ExternalServiceError('Failed to fetch Discord guild member', getHttpStatus(err) ?? 502);
+      throw new ExternalServiceError(
+        'Failed to fetch Discord guild member',
+        getHttpStatus(err) ?? 502,
+      );
     }
   }
 
-  async findMemberByUsername(username: string): Promise<DiscordMember | null> {
-    const normalized = username.trim().replace(/^@/, '').toLowerCase();
-    if (!normalized) return null;
+  async searchMembers(queryText: string): Promise<DiscordMember[]> {
+    const normalized = queryText.trim().replace(/^@/, '').toLowerCase();
+    if (!normalized) return [];
 
     try {
       const query = new URLSearchParams({ query: normalized, limit: '10' });
@@ -151,14 +162,56 @@ export class LiveDiscordClient implements DiscordClient {
         { query },
       )) as APIGuildMember[];
 
-      const withUsers = members.filter((m): m is APIGuildMember & { user: APIUser } => Boolean(m.user));
-      const exact = withUsers.find((m) => m.user.username.toLowerCase() === normalized);
-      const chosen = exact ?? withUsers[0];
-      if (!chosen) return null;
-
-      return toDiscordMember(chosen.user, chosen.roles ?? []);
+      return members
+        .filter((m): m is APIGuildMember & { user: APIUser } => Boolean(m.user))
+        .map((m) => toDiscordMember(m.user, m.roles ?? []));
     } catch (err) {
-      throw new ExternalServiceError('Failed to search Discord guild members', getHttpStatus(err) ?? 502);
+      throw new ExternalServiceError(
+        'Failed to search Discord guild members',
+        getHttpStatus(err) ?? 502,
+      );
+    }
+  }
+
+  async listMembers(): Promise<DiscordMember[]> {
+    const members: DiscordMember[] = [];
+    let after = '0';
+    try {
+      for (;;) {
+        const query = new URLSearchParams({ limit: '1000', after });
+        const page = (await this.getBotRest().get(Routes.guildMembers(this.config.discordGuildId), {
+          query,
+        })) as APIGuildMember[];
+        const withUsers = page.filter((m): m is APIGuildMember & { user: APIUser } =>
+          Boolean(m.user),
+        );
+        for (const member of withUsers) {
+          members.push(toDiscordMember(member.user, member.roles ?? []));
+        }
+        if (page.length < 1000) break;
+        const lastId = page[page.length - 1]?.user?.id;
+        if (!lastId || lastId === after) break;
+        after = lastId;
+      }
+      return members;
+    } catch (err) {
+      throw new ExternalServiceError(
+        'Failed to list Discord guild members',
+        getHttpStatus(err) ?? 502,
+      );
+    }
+  }
+
+  async sendChannelMessage(channelId: string, content: string): Promise<void> {
+    try {
+      await this.getBotRest().post(Routes.channelMessages(channelId), {
+        body: { content },
+      });
+    } catch (err) {
+      throw new ExternalServiceError(
+        'Failed to send Discord channel message',
+        getHttpStatus(err) ?? 502,
+      );
     }
   }
 
@@ -169,7 +222,10 @@ export class LiveDiscordClient implements DiscordClient {
       );
     } catch (err) {
       const status = getHttpStatus(err);
-      throw new ExternalServiceError(`Failed to add Discord role (${status ?? 'unknown'})`, status ?? 502);
+      throw new ExternalServiceError(
+        `Failed to add Discord role (${status ?? 'unknown'})`,
+        status ?? 502,
+      );
     }
   }
 
@@ -180,7 +236,10 @@ export class LiveDiscordClient implements DiscordClient {
       );
     } catch (err) {
       const status = getHttpStatus(err);
-      throw new ExternalServiceError(`Failed to remove Discord role (${status ?? 'unknown'})`, status ?? 502);
+      throw new ExternalServiceError(
+        `Failed to remove Discord role (${status ?? 'unknown'})`,
+        status ?? 502,
+      );
     }
   }
 }
@@ -257,14 +316,29 @@ export class MockDiscordClient implements DiscordClient {
     return found ? { ...found, roles: [...found.roles] } : null;
   }
 
-  async findMemberByUsername(username: string): Promise<DiscordMember | null> {
-    const normalized = username.trim().replace(/^@/, '').toLowerCase();
-    for (const member of this.members.values()) {
-      if (member.username.toLowerCase() === normalized) {
-        return { ...member, roles: [...member.roles] };
-      }
-    }
-    return null;
+  async searchMembers(query: string): Promise<DiscordMember[]> {
+    const normalized = query.trim().replace(/^@/, '').toLowerCase();
+    if (!normalized) return [];
+    return Array.from(this.members.values())
+      .filter(
+        (member) =>
+          member.username.toLowerCase().includes(normalized) ||
+          (member.globalName ?? '').toLowerCase().includes(normalized),
+      )
+      .map((member) => ({ ...member, roles: [...member.roles] }));
+  }
+
+  async listMembers(): Promise<DiscordMember[]> {
+    return Array.from(this.members.values()).map((member) => ({
+      ...member,
+      roles: [...member.roles],
+    }));
+  }
+
+  messages: Array<{ channelId: string; content: string }> = [];
+
+  async sendChannelMessage(channelId: string, content: string): Promise<void> {
+    this.messages.push({ channelId, content });
   }
 
   async addRole(userId: string, roleId: string): Promise<void> {

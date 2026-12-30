@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { apiFetch } from '../api';
+import { useTranslation } from '../i18n';
 import type { DiscordSyncResult, TeamRoleStatus } from '@arc-team-manager/shared';
 
 interface TeamStatusProps {
@@ -7,6 +8,7 @@ interface TeamStatusProps {
 }
 
 export default function TeamStatus({ teamKey }: TeamStatusProps) {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<TeamRoleStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [acquiring, setAcquiring] = useState(false);
@@ -19,10 +21,12 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<TeamRoleStatus>(`/api/teams/${encodeURIComponent(teamKey)}/status`);
+      const data = await apiFetch<TeamRoleStatus>(
+        `/api/teams/${encodeURIComponent(teamKey)}/status`,
+      );
       setStatus(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load team status');
+      setError(err instanceof Error ? err.message : t('teamStatus.failedLoad'));
     } finally {
       setLoading(false);
     }
@@ -44,15 +48,13 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
       );
       if (data.sync && !data.sync.ok) {
         setSyncFailed(true);
-        setMessage(
-          `Team Rep saved in the database, but Discord role sync failed: ${data.sync.error ?? 'unknown error'}.`,
-        );
+        setMessage(t('teamStatus.syncFailed', { error: data.sync.error ?? 'unknown error' }));
       } else {
-        setMessage('You have been granted the Team Rep role.');
+        setMessage(t('teamStatus.teamRepGranted'));
       }
       await loadStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not acquire Team Rep role');
+      setError(err instanceof Error ? err.message : t('teamStatus.couldNotAcquire'));
     } finally {
       setAcquiring(false);
     }
@@ -67,44 +69,56 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
       });
       if (data.sync && data.sync.ok) {
         setSyncFailed(false);
-        setMessage('Discord roles synced successfully.');
+        setMessage(t('teamStatus.synced'));
       } else {
         setMessage(
-          `Discord role sync is still failing: ${data.sync?.error ?? 'unknown error'}.`,
+          t('teamStatus.syncStillFailing', { error: data.sync?.error ?? 'unknown error' }),
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not retry Discord sync');
+      setError(err instanceof Error ? err.message : t('teamStatus.couldNotRetry'));
     } finally {
       setRetrying(false);
     }
   }
 
-  if (loading) return <div class="arc-card"><p class="arc-muted">Checking your Discord roles...</p></div>;
-  if (error) return <div class="arc-card"><p class="arc-alert arc-alert-error">{error}</p></div>;
+  if (loading) {
+    return (
+      <div class="arc-card">
+        <p class="arc-muted">{t('teamStatus.checking')}</p>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div class="arc-card">
+        <p class="arc-alert arc-alert-error">{error}</p>
+      </div>
+    );
+  }
   if (!status) return null;
 
-  const hasBadges =
-    status.isOperator || status.isServerDev || status.isTeamRep || status.isPOC;
-  const hasActions =
-    status.canAcquireTeamRep || status.canManagePOCs || status.canTransferTeamRep;
+  const hasBadges = status.isOperator || status.isServerDev || status.isTeamRep || status.isPOC;
+  const hasActions = status.canAcquireTeamRep || status.canManagePOCs || status.canTransferTeamRep;
 
   return (
     <div class="arc-card">
       <h2>{status.team.name}</h2>
       {hasBadges && (
         <div class="arc-badges">
-          {status.isOperator && <span class="arc-badge arc-badge-operator">Operator</span>}
-          {status.isServerDev && <span class="arc-badge arc-badge-server-dev">Server Dev</span>}
-          {status.isTeamRep && <span class="arc-badge arc-badge-rep">Team Rep</span>}
-          {status.isPOC && <span class="arc-badge arc-badge-poc">Point of Contact</span>}
+          {status.isOperator && (
+            <span class="arc-badge arc-badge-operator">{t('common.operator')}</span>
+          )}
+          {status.isServerDev && (
+            <span class="arc-badge arc-badge-server-dev">{t('common.serverDev')}</span>
+          )}
+          {status.isTeamRep && <span class="arc-badge arc-badge-rep">{t('common.teamRep')}</span>}
+          {status.isPOC && <span class="arc-badge arc-badge-poc">{t('common.poc')}</span>}
         </div>
       )}
 
       {message && (
-        <p class={`arc-alert ${syncFailed ? 'arc-alert-error' : 'arc-alert-success'}`}>
-          {message}
-        </p>
+        <p class={`arc-alert ${syncFailed ? 'arc-alert-error' : 'arc-alert-success'}`}>{message}</p>
       )}
       {syncFailed && (
         <button
@@ -113,52 +127,50 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
           disabled={retrying}
           onClick={() => void handleRetrySync()}
         >
-          {retrying ? 'Retrying sync...' : 'Retry Discord Sync'}
+          {retrying ? t('teamStatus.retryingSync') : t('teamStatus.retrySync')}
         </button>
       )}
 
       {!status.authenticated ? (
         <div style={{ marginTop: '1.25rem' }}>
-          <p>Sign in with Discord to verify your role or claim Team Rep access for this team.</p>
+          <p>{t('teamStatus.signInPrompt')}</p>
           <a href="/api/auth/discord" class="arc-btn arc-btn-primary">
-            Login with Discord
+            {t('common.loginWithDiscord')}
           </a>
         </div>
       ) : hasActions ? (
         <div class="arc-actions-grid">
           {status.canAcquireTeamRep && (
             <div class="arc-subcard">
-              <h3>Claim Team Rep Role</h3>
-              <p class="arc-muted">
-                You were given this team URL and do not currently have the Team Rep role.
-              </p>
+              <h3>{t('teamStatus.claimTitle')}</h3>
+              <p class="arc-muted">{t('teamStatus.claimBody')}</p>
               <button
                 type="button"
                 class="arc-btn arc-btn-primary"
                 disabled={acquiring}
                 onClick={() => void handleAcquire()}
               >
-                {acquiring ? 'Assigning role...' : 'Acquire Team Rep Role'}
+                {acquiring ? t('teamStatus.assigning') : t('teamStatus.acquire')}
               </button>
             </div>
           )}
 
           {status.canManagePOCs && (
             <div class="arc-subcard">
-              <h3>Points of Contact ({status.pocs.length})</h3>
-              <p class="arc-muted">Add or remove Point of Contact roles for your team.</p>
+              <h3>{t('teamStatus.pocsTitle', { count: status.pocs.length })}</h3>
+              <p class="arc-muted">{t('teamStatus.pocsBody')}</p>
               <a href={`/teams/${teamKey}/poc`} class="arc-btn arc-btn-primary">
-                Manage POCs
+                {t('home.managePocs')}
               </a>
             </div>
           )}
 
           {status.canTransferTeamRep && (
             <div class="arc-subcard">
-              <h3>Transfer Team Rep Role</h3>
-              <p class="arc-muted">Generate a one-time transfer link for your successor.</p>
+              <h3>{t('teamStatus.transferTitle')}</h3>
+              <p class="arc-muted">{t('teamStatus.transferBody')}</p>
               <a href={`/teams/${teamKey}/transfer`} class="arc-btn arc-btn-secondary">
-                Transfer Team Rep
+                {t('teamStatus.transferBtn')}
               </a>
             </div>
           )}
@@ -174,12 +186,10 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
               margin: '0 0 0.25rem',
             }}
           >
-            {status.hasTeamRep ? 'Team Already Claimed' : 'No Team Actions Available'}
+            {status.hasTeamRep ? t('teamStatus.alreadyClaimed') : t('teamStatus.noActions')}
           </h3>
           <p class="arc-muted" style={{ margin: 0, lineHeight: 1.5 }}>
-            {status.isPOC
-              ? 'You are a Point of Contact for this team. POC membership does not grant management access; only the Team Rep can manage Points of Contact or transfer the team.'
-              : 'This team already has a Team Rep. Only the Team Rep can manage Points of Contact or transfer the team.'}
+            {status.isPOC ? t('teamStatus.pocNoAccess') : t('teamStatus.teamHasRep')}
           </p>
         </div>
       )}
