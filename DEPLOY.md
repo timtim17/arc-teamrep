@@ -124,7 +124,7 @@ Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainNa
 
 ## 5. GitHub Actions Continuous Deployment
 
-`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs on pushes to `main` (and manually) and deploys to production only after approval through the protected GitHub `production` environment.
+`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs on pushes to `main` (and manually) and deploys to production automatically through the GitHub `production` environment.
 
 The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS access keys are stored in GitHub. This is a one-time AWS setup per account.
 
@@ -179,6 +179,6 @@ The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS 
 
 3. Add the role ARN as the GitHub repository secret `AWS_DEPLOY_ROLE_ARN` (Settings → Secrets and variables → Actions → New repository secret).
 
-4. Create the GitHub environment `production` (Settings → Environments → New environment), add required reviewers, and deselect **Allow administrators to bypass configured protection rules** (otherwise admins trigger deployments without waiting for approval). Optionally restrict deployment branches to `main`.
+4. Create the GitHub environment `production` (Settings → Environments → New environment). Optionally restrict deployment branches to `main`.
 
-Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. The workflow runs typecheck/tests/build/synth first, then assumes the role and runs `cdk deploy --require-approval never`; CDK approval is replaced by the GitHub environment approval gate.
+Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. The workflow runs typecheck/tests/build/synth first, then assumes the role and runs `cdk deploy --require-approval never` on every push to `main`.
