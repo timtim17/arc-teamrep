@@ -124,9 +124,9 @@ Use the CloudFront URL (`https://teamrep.arc-r.org` or the `DistributionDomainNa
 
 ## 5. GitHub Actions Continuous Deployment
 
-`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. `.github/workflows/deploy.yml` runs only after `CI` succeeds on `main`, downloads the built frontend artifact from that run, and deploys to production automatically through the GitHub `production` environment. To trigger a manual deploy, run the `CI` workflow on `main`.
+`.github/workflows/ci.yml` runs typecheck, unit tests, build, CDK synth, Playwright E2E, and DynamoDB emulator integration tests on pushes and pull requests. A `deploy` job in the same workflow depends on all three CI jobs (`needs: [checks, e2e, emulator]`), only runs on `main`, downloads the frontend build artifact, and deploys to production automatically through the GitHub `production` environment. On `main`, superseded runs are not cancelled mid-deploy.
 
-The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS access keys are stored in GitHub. This is a one-time AWS setup per account.
+The deploy job authenticates to AWS with GitHub OIDC, so no long-lived AWS access keys are stored in GitHub. This is a one-time AWS setup per account.
 
 1. Create the GitHub OIDC identity provider in account `267253737119` if it does not already exist:
 
@@ -137,7 +137,7 @@ The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS 
      --client-id-list sts.amazonaws.com
    ```
 
-2. Create a deploy role that only trusts this repository's `production` environment. Replace `OWNER/REPO` with the GitHub repository full name:
+2. Create a deploy role that only trusts this repository's `production` environment. Replace the `sub` value with this repository's exact GitHub OIDC subject (GitHub may include immutable owner/repo IDs, e.g. `repo:OWNER@OWNER_ID/REPO@REPO_ID:environment:production`; check a CloudTrail `AssumeRoleWithWebIdentity` event if unsure):
 
    ```bash
    cat > trust-policy.json <<'JSON'
@@ -181,4 +181,4 @@ The deploy workflow authenticates to AWS with GitHub OIDC, so no long-lived AWS 
 
 4. Create the GitHub environment `production` (Settings → Environments → New environment). Optionally restrict deployment branches to `main`.
 
-Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. After `CI` succeeds on `main`, the deploy workflow assumes the role and runs `cdk deploy --require-approval never`.
+Before the first automated deploy, make sure the SSM `SecureString` parameters from section 2 exist. After all CI jobs succeed on `main`, the deploy job assumes the role and runs `cdk deploy --require-approval never`.
