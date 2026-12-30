@@ -1,41 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
-
-async function signInAsMockUser(page: Page, label: string, username: string) {
-  await page.goto('/auth/mock');
-  await expect(page.getByRole('heading', { name: 'Local Dev Discord Login' })).toBeVisible();
-  await page
-    .getByRole('listitem')
-    .filter({ hasText: label })
-    .getByRole('button', { name: 'Sign In' })
-    .click();
-  await expect(page.getByRole('heading', { name: `Signed in as ${username}` })).toBeVisible();
-}
-
-async function signOut(page: Page) {
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible();
-}
+import { expect, test } from '@playwright/test';
+import {
+  acquireTeamRep,
+  createTeamAsOperator,
+  signInAsMockUser,
+  signOut,
+  trackPageErrors,
+} from './helpers';
 
 test('mock-mode team lifecycle and SPA direct load', async ({ page }) => {
-  const consoleErrors: string[] = [];
-  const failedRequests: string[] = [];
-  const badResponses: string[] = [];
-
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
-  });
-  page.on('pageerror', (error) => consoleErrors.push(error.message));
-  const isLocalRequest = (url: string) => new URL(url).hostname === 'localhost';
-  page.on('requestfailed', (request) => {
-    if (!isLocalRequest(request.url())) return;
-    failedRequests.push(`${request.method()} ${request.url()} (${request.failure()?.errorText})`);
-  });
-  page.on('response', (response) => {
-    if (response.status() >= 400 && isLocalRequest(response.url())) {
-      badResponses.push(`${response.status()} ${response.request().method()} ${response.url()}`);
-    }
-  });
-
+  const pageErrors = trackPageErrors(page);
   const teamName = `E2E Walkthrough ${Date.now()}`;
 
   await test.step('mock login as Operator and verify bundled assets', async () => {
@@ -59,27 +32,16 @@ test('mock-mode team lifecycle and SPA direct load', async ({ page }) => {
     expect(stylesheets).toBeGreaterThan(0);
   });
 
+  let teamKey = '';
+
   await test.step('create a team', async () => {
-    await page.getByPlaceholder('New team name (e.g. Purdue ARC)').fill(teamName);
-    await page.getByRole('button', { name: 'Create Team' }).click();
-
-    const teamRow = page.locator('li', { hasText: teamName }).first();
-    await expect(teamRow).toBeVisible();
-    await expect(teamRow.locator('code')).not.toBeEmpty();
+    teamKey = await createTeamAsOperator(page, teamName);
   });
-
-  const teamRow = page.locator('li', { hasText: teamName }).first();
-  const teamKey = (await teamRow.locator('code').textContent())?.trim();
-  expect(teamKey).toBeTruthy();
 
   await test.step('acquire Team Rep', async () => {
     await signOut(page);
     await signInAsMockUser(page, 'Team Rep Demo', 'team_rep_demo');
-
-    await page.goto(`/teams/${teamKey}`);
-    await expect(page.getByRole('heading', { name: teamName })).toBeVisible();
-    await page.getByRole('button', { name: 'Acquire Team Rep Role' }).click();
-    await expect(page.getByText('You have been granted the Team Rep role.')).toBeVisible();
+    await acquireTeamRep(page, teamKey);
   });
 
   let transferUrl = '';
@@ -131,7 +93,5 @@ test('mock-mode team lifecycle and SPA direct load', async ({ page }) => {
     await expect(page.getByRole('heading', { name: teamName })).toBeVisible();
   });
 
-  expect(consoleErrors).toEqual([]);
-  expect(failedRequests).toEqual([]);
-  expect(badResponses).toEqual([]);
+  pageErrors.expectClean();
 });

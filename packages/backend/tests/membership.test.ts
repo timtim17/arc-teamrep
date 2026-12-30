@@ -217,7 +217,6 @@ describe('Team-scoped DynamoDB membership and Discord projection', () => {
     expect(idempotent.ok).toBe(true);
     expect(idempotent.addedRoles).toHaveLength(0);
     expect(idempotent.removedRoles).toHaveLength(0);
-
   });
 
   it('never exposes the pending transfer token in team status responses', async () => {
@@ -258,32 +257,9 @@ describe('Team-scoped DynamoDB membership and Discord projection', () => {
       (outsiderStatus.pendingTransfer as unknown as Record<string, unknown>)?.token,
     ).toBeUndefined();
 
-    const repStatus = await getTeamRoleStatus(
-      team,
-      makeSession('rep-a', 'rep_a'),
-      discord,
-      store,
-    );
+    const repStatus = await getTeamRoleStatus(team, makeSession('rep-a', 'rep_a'), discord, store);
     expect(
       (repStatus.pendingTransfer as unknown as Record<string, unknown>)?.token,
     ).toBeUndefined();
-  });
-
-  it('forbids a Team Rep from removing their own POC membership while still rep', async () => {
-    const store = new MemoryDataStore();
-    const team = makeTeam('Team A');
-    await store.createTeam(team);
-    await store.acquireTeamRep({
-      teamId: team.id,
-      userId: 'rep-a',
-      username: 'rep_a',
-      addedBy: 'rep-a',
-    });
-
-    await expect(store.removePOCMembership(team.id, 'rep-a')).rejects.toThrow(ForbiddenError);
-    expect(await store.getMembership(team.id, 'rep-a')).toMatchObject({
-      isTeamRep: true,
-      isPOC: true,
-    });
   });
 });

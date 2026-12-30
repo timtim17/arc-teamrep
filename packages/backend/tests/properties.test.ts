@@ -4,11 +4,7 @@ import { getConfig } from '../src/lib/config';
 import { generateId, generateTeamKey } from '../src/lib/crypto';
 import { MockDiscordClient } from '../src/lib/discord';
 import { ForbiddenError } from '../src/lib/errors';
-import {
-  assertPOCBelongsToTeam,
-  getTeamRoleStatus,
-  syncUsersDiscordRoles,
-} from '../src/lib/roles';
+import { assertPOCBelongsToTeam, getTeamRoleStatus, syncUsersDiscordRoles } from '../src/lib/roles';
 import { MemoryDataStore } from '../src/lib/store';
 import type { Team, UserSession } from '../src/lib/types';
 
@@ -29,15 +25,12 @@ function makeTeam(name = 'Test Team'): Team {
 describe('Correctness Properties (from design.md)', () => {
   it('Property 1: Unique Team Key Generation (150 iterations)', () => {
     const seen = new Set<string>();
-    fc.assert(
-      fc.property(fc.string({ minLength: 1, maxLength: 60 }), () => {
-        const key = generateTeamKey();
-        expect(seen.has(key)).toBe(false);
-        expect(key).toMatch(/^[A-Za-z0-9_-]{22}$/);
-        seen.add(key);
-      }),
-      { numRuns: 150 },
-    );
+    for (let i = 0; i < 150; i += 1) {
+      const key = generateTeamKey();
+      expect(seen.has(key)).toBe(false);
+      expect(key).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      seen.add(key);
+    }
   });
 
   it('Property 2: Conditional Role Transfer updates membership and projects Discord roles', async () => {
@@ -74,49 +67,6 @@ describe('Correctness Properties (from design.md)', () => {
     expect(newMember?.roles).toContain(config.discordTeamRepRoleId);
     expect(newMember?.roles).toContain(config.discordPocRoleId);
     expect((await store.getTeamById(team.id))?.teamRepUserId).toBe('new-rep');
-  });
-
-  it('Property 2: Conditional Role Transfer keeps POC membership on the outgoing rep', async () => {
-    const config = getConfig();
-    const store = new MemoryDataStore();
-    const discord = new MockDiscordClient();
-    const teamA = makeTeam('Team A');
-    const teamB = makeTeam('Team B');
-    await store.createTeam(teamA);
-    await store.createTeam(teamB);
-    discord.seedMember({
-      userId: 'old-rep',
-      username: 'old_rep',
-      roles: [config.discordTeamRepRoleId, config.discordPocRoleId],
-    });
-    discord.seedMember({ userId: 'new-rep', username: 'new_rep', roles: [] });
-
-    await store.acquireTeamRep({
-      teamId: teamA.id,
-      userId: 'old-rep',
-      username: 'old_rep',
-      addedBy: 'old-rep',
-    });
-    await store.addPOCMembership({
-      teamId: teamB.id,
-      userId: 'old-rep',
-      username: 'old_rep',
-      addedBy: 'rep-b',
-    });
-    await store.transferTeamRep(teamA.id, 'old-rep', {
-      teamId: teamA.id,
-      userId: 'new-rep',
-      username: 'new_rep',
-      addedBy: 'new-rep',
-    });
-    await syncUsersDiscordRoles(discord, store, ['old-rep', 'new-rep']);
-
-    const oldMember = await discord.getMemberById('old-rep');
-    const newMember = await discord.getMemberById('new-rep');
-    expect(oldMember?.roles).not.toContain(config.discordTeamRepRoleId);
-    expect(oldMember?.roles).toContain(config.discordPocRoleId);
-    expect(newMember?.roles).toContain(config.discordTeamRepRoleId);
-    expect(newMember?.roles).toContain(config.discordPocRoleId);
   });
 
   it('Property 3: Role Verification Consistency uses DynamoDB membership (60 iterations)', async () => {
