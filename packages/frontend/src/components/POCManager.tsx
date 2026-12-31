@@ -113,7 +113,8 @@ export default function POCManager({ teamKey }: POCManagerProps) {
     );
   }
 
-  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
+  const dateLocale =
+    locale === 'zh' ? 'zh-CN' : locale === 'es' ? 'es-MX' : locale === 'en' ? 'en-US' : locale;
 
   return (
     <div class="arc-card">

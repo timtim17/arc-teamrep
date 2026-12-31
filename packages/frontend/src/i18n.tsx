@@ -3,13 +3,14 @@ import { createContext } from 'preact';
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import i18next from 'i18next';
 import enJson from './locales/en.json';
+import esJson from './locales/es.json';
 import frJson from './locales/fr.json';
 import itJson from './locales/it.json';
 import jaJson from './locales/ja.json';
 import trJson from './locales/tr.json';
 import zhJson from './locales/zh.json';
 
-export type Locale = 'en' | 'zh' | 'ja' | 'it' | 'tr' | 'fr';
+export type Locale = 'en' | 'zh' | 'ja' | 'it' | 'tr' | 'fr' | 'es';
 
 type Translation = typeof enJson;
 
@@ -19,6 +20,7 @@ const ja: Translation = jaJson;
 const it: Translation = itJson;
 const tr: Translation = trJson;
 const fr: Translation = frJson;
+const es: Translation = esJson;
 
 export const SUPPORTED_LOCALES: Array<{ code: Locale; label: string }> = [
   { code: 'en', label: 'English' },
@@ -27,6 +29,7 @@ export const SUPPORTED_LOCALES: Array<{ code: Locale; label: string }> = [
   { code: 'it', label: 'Italiano' },
   { code: 'tr', label: 'Türkçe' },
   { code: 'fr', label: 'Français' },
+  { code: 'es', label: 'Español (México)' },
 ];
 
 const LOCALE_LANG_ATTRIBUTES: Record<Locale, string> = {
@@ -36,6 +39,7 @@ const LOCALE_LANG_ATTRIBUTES: Record<Locale, string> = {
   it: 'it',
   tr: 'tr',
   fr: 'fr',
+  es: 'es-MX',
 };
 
 function getInitialLocale(): Locale {
@@ -45,9 +49,7 @@ function getInitialLocale(): Locale {
     return stored as Locale;
   }
   const browserLanguage = window.navigator.language.toLowerCase();
-  const matched = SUPPORTED_LOCALES.find((supported) =>
-    browserLanguage.startsWith(supported.code),
-  );
+  const matched = SUPPORTED_LOCALES.find((supported) => browserLanguage.startsWith(supported.code));
   return matched?.code ?? 'en';
 }
 
@@ -61,6 +63,7 @@ void i18next.init({
     it: { translation: it },
     tr: { translation: tr },
     fr: { translation: fr },
+    es: { translation: es },
   },
   lng: initialLocale,
   fallbackLng: 'en',

@@ -2,10 +2,22 @@ import { expect, test, type Page } from '@playwright/test';
 import { signInAsMockUser, trackPageErrors } from './helpers';
 
 const locales = [
-  { code: 'en', lang: 'en', title: 'ARC Discord Team Manager', label: 'English', disclaimer: false },
+  {
+    code: 'en',
+    lang: 'en',
+    title: 'ARC Discord Team Manager',
+    label: 'English',
+    disclaimer: false,
+  },
   { code: 'zh', lang: 'zh-CN', title: 'ARC Discord 队伍管理', label: '中文', disclaimer: true },
   { code: 'ja', lang: 'ja', title: 'ARC Discord チーム管理', label: '日本語', disclaimer: true },
-  { code: 'it', lang: 'it', title: 'Gestione team Discord ARC', label: 'Italiano', disclaimer: true },
+  {
+    code: 'it',
+    lang: 'it',
+    title: 'Gestione team Discord ARC',
+    label: 'Italiano',
+    disclaimer: true,
+  },
   {
     code: 'tr',
     lang: 'tr',
@@ -18,6 +30,13 @@ const locales = [
     lang: 'fr',
     title: 'Gestionnaire d’équipes Discord ARC',
     label: 'Français',
+    disclaimer: true,
+  },
+  {
+    code: 'es',
+    lang: 'es-MX',
+    title: 'Gestor de equipos de Discord ARC',
+    label: 'Español (México)',
     disclaimer: true,
   },
 ];
@@ -69,7 +88,9 @@ test('language switcher translates the UI, persists across reload, and restores 
   await page.keyboard.press('ArrowDown');
   await expect(zhOption).toBeFocused();
   await page.keyboard.press('End');
-  await expect(page.locator('.language-switcher-option[data-locale="fr"]')).toBeFocused();
+  await expect(
+    page.locator(`.language-switcher-option[data-locale="${locales.at(-1)!.code}"]`),
+  ).toBeFocused();
   await page.keyboard.press('Home');
   await expect(page.locator('.language-switcher-option[data-locale="en"]')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -91,7 +112,10 @@ test('language switcher translates the UI, persists across reload, and restores 
   }
 
   await page.reload();
-  await expect(page.locator('.language-switcher')).toHaveAttribute('data-locale', 'fr');
+  await expect(page.locator('.language-switcher')).toHaveAttribute(
+    'data-locale',
+    locales.at(-1)!.code,
+  );
   await expect(page.getByRole('heading', { name: locales.at(-1)!.title })).toBeVisible();
 
   await selectLocale(page, 'en');

@@ -70,7 +70,8 @@ export default function TransferForm({
   const [retryingSync, setRetryingSync] = useState(false);
   const [transferCompleted, setTransferCompleted] = useState(false);
 
-  const dateLocale = locale === 'zh' ? 'zh-CN' : 'en-US';
+  const dateLocale =
+    locale === 'zh' ? 'zh-CN' : locale === 'es' ? 'es-MX' : locale === 'en' ? 'en-US' : locale;
 
   async function handleInitiate() {
     setLoading(true);
