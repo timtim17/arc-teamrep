@@ -1,3 +1,4 @@
+import { Loading } from './Loading';
 import { useEffect, useState } from 'preact/hooks';
 import { apiFetch } from '../api';
 import { useTranslation } from '../i18n';
@@ -130,7 +131,7 @@ export default function TeamList() {
       {error && <p class="arc-alert arc-alert-error">{error}</p>}
 
       {loading ? (
-        <p class="arc-muted">{t('teamList.loading')}</p>
+        <Loading label={t('teamList.loading')} />
       ) : teams.length === 0 ? (
         <p class="arc-muted">{t('teamList.empty')}</p>
       ) : (

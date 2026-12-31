@@ -1,3 +1,4 @@
+import { Loading } from './Loading';
 import { useEffect, useState } from 'preact/hooks';
 import { apiFetch } from '../api';
 import { useTranslation } from '../i18n';
@@ -85,7 +86,7 @@ export default function TeamStatus({ teamKey }: TeamStatusProps) {
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">{t('teamStatus.checking')}</p>
+        <Loading label={t('teamStatus.checking')} />
       </div>
     );
   }

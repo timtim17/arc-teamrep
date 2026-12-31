@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading';
 import { useEffect, useState } from 'preact/hooks';
 import { useParams } from 'wouter-preact';
 import type { TransferInviteInfo } from '@arc-team-manager/shared';
@@ -39,7 +40,7 @@ function TransferAcceptContent({ token }: { token: string }) {
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">{t('transfer.loadingLink')}</p>
+        <Loading label={t('transfer.loadingLink')} />
       </div>
     );
   }

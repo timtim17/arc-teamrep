@@ -1,3 +1,4 @@
+import { Loading } from './Loading';
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, apiFetch } from '../api';
 import { useTranslation } from '../i18n';
@@ -107,7 +108,7 @@ export default function POCManager({ teamKey }: POCManagerProps) {
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">{t('common.loading')}</p>
+        <Loading label={t('common.loading')} />
       </div>
     );
   }

@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading';
 import { useEffect, useState } from 'preact/hooks';
 import { useParams, useSearch } from 'wouter-preact';
 import type { TeamRoleStatus, TransferInitiation } from '@arc-team-manager/shared';
@@ -52,7 +53,7 @@ function TransferPageContent({ teamKey, token }: { teamKey: string; token?: stri
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">{t('transfer.loadingDetails')}</p>
+        <Loading label={t('transfer.loadingDetails')} />
       </div>
     );
   }

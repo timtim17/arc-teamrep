@@ -1,3 +1,4 @@
+import { Loading } from './Loading';
 import type { ComponentChildren } from 'preact';
 import { useTranslation } from '../i18n';
 import { useSession } from '../session';
@@ -9,7 +10,7 @@ export function AuthGuard({ children }: { children: ComponentChildren }) {
   if (loading) {
     return (
       <div class="arc-card">
-        <p class="arc-muted">{t('auth.checking')}</p>
+        <Loading label={t('auth.checking')} />
       </div>
     );
   }
