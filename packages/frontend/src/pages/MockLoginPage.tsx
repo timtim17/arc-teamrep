@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading';
 import { useEffect } from 'preact/hooks';
 import MockLogin from '../components/MockLogin';
 import { useTranslation } from '../i18n';
@@ -20,7 +21,7 @@ export function MockLoginPage() {
       </a>
       {loading ? (
         <div class="arc-card">
-          <p class="arc-muted">{t('common.loading')}</p>
+          <Loading label={t('common.loading')} />
         </div>
       ) : discordApiMode === 'mock' ? (
         <MockLogin />

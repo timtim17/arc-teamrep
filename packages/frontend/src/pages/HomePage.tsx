@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading';
 import { useState } from 'preact/hooks';
 import { useLocation } from 'wouter-preact';
 import { discordAvatarUrl } from '../avatar';
@@ -72,7 +73,7 @@ export function HomePage() {
 
       {loading ? (
         <div class="arc-card">
-          <p class="arc-muted">{t('common.loading')}</p>
+          <Loading label={t('common.loading')} />
         </div>
       ) : !user ? (
         <div class="arc-card">

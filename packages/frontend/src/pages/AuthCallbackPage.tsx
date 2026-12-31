@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading';
 import { useEffect } from 'preact/hooks';
 import { useTranslation } from '../i18n';
 
@@ -10,7 +11,7 @@ export function AuthCallbackPage() {
   return (
     <div class="page-container">
       <div class="arc-card">
-        <p class="arc-muted">{t('auth.completing')}</p>
+        <Loading label={t('auth.completing')} />
       </div>
     </div>
   );
